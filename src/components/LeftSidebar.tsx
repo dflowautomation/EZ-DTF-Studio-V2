@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -122,6 +122,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
   const [flattenChoice, setFlattenChoice] = useState<'white' | 'black' | 'custom' | 'none'>('white');
   const [flattenCustomHex, setFlattenCustomHex] = useState<string>('#2563EB');
+  const [showHardAlphaHelp, setShowHardAlphaHelp] = useState<boolean>(false);
+  const widthInputId = useId();
+  const heightDisplayId = useId();
 
   const activeDesign = designs.find((d) => d.id === activeDesignId) ?? designs[0] ?? null;
   const activeSizeSpec = getGarmentSizeSpec(garmentFit, garmentSize);
@@ -136,6 +139,24 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const displayHeightVal = inchesToUnit(heightInches, unit).toFixed(
     unit === 'cm' ? 1 : 2
   );
+  const [widthDraft, setWidthDraft] = useState<string>(String(displayWidthVal));
+
+  useEffect(() => {
+    setWidthDraft(String(displayWidthVal));
+  }, [displayWidthVal]);
+
+  const commitWidthDraft = () => {
+    const v = parseFloat(widthDraft);
+    if (Number.isFinite(v)) {
+      const clampedInches = Math.max(2, Math.min(24, unitToInches(v, unit)));
+      onChangeWidthInches(clampedInches);
+      setWidthDraft(
+        String(Number(inchesToUnit(clampedInches, unit).toFixed(unit === 'cm' ? 1 : 2)))
+      );
+    } else {
+      setWidthDraft(String(displayWidthVal));
+    }
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -453,25 +474,33 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         </div>
 
         {/* Remove Semi-Transparent Pixels */}
-        <div className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-item)] flex items-center justify-between gap-2">
-          <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer select-none min-w-0">
-            <input
-              type="checkbox"
-              checked={settings.hardAlphaDTF}
-              onChange={(e) => onToggleHardAlpha(e.target.checked)}
-              className="w-4 h-4 accent-[#2563EB] rounded cursor-pointer shrink-0"
-            />
-            <span className="leading-tight text-[11.5px]">Remove Semi-Transparent Pixels</span>
-          </label>
-          <button
-            type="button"
-            aria-label="About Remove Semi-Transparent Pixels"
-            data-tooltip="Enforces hard 1-bit DTF alpha so translucent edge pixels never print white-ink halos"
-            onClick={() => onToggleHardAlpha(!settings.hardAlphaDTF)}
-            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer"
-          >
-            <HelpCircle className="w-3.5 h-3.5" />
-          </button>
+        <div className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-item)] space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer select-none min-w-0">
+              <input
+                type="checkbox"
+                checked={settings.hardAlphaDTF}
+                onChange={(e) => onToggleHardAlpha(e.target.checked)}
+                className="w-4 h-4 accent-[#2563EB] rounded cursor-pointer shrink-0"
+              />
+              <span className="leading-tight text-[11.5px]">Remove Semi-Transparent Pixels</span>
+            </label>
+            <button
+              type="button"
+              aria-label="About Remove Semi-Transparent Pixels"
+              aria-expanded={showHardAlphaHelp}
+              data-tooltip="Explain why hard 1-bit DTF alpha prevents white-ink edge halos"
+              onClick={() => setShowHardAlphaHelp((v) => !v)}
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {showHardAlphaHelp && (
+            <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+              Enforces binary 0% / 100% alpha edges so DTF white underbase ink never prints hazy halos around soft edges.
+            </p>
+          )}
         </div>
 
         {/* Flatten Image to Color */}
@@ -969,39 +998,44 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         <div className="grid grid-cols-2 gap-2.5 mb-3">
           <div>
             <label
-              htmlFor="print-width-input"
+              htmlFor={widthInputId}
               className="block text-[11px] text-[var(--text-muted)] mb-1"
             >
               Width ({unit})
             </label>
             <input
-              id="print-width-input"
+              id={widthInputId}
               type="number"
               min={minDisplayWidth}
               max={maxDisplayWidth}
               step={stepDisplayWidth}
-              value={displayWidthVal}
+              value={widthDraft}
               onChange={(e) => {
+                setWidthDraft(e.target.value);
                 const v = parseFloat(e.target.value);
-                if (!Number.isNaN(v)) {
+                if (Number.isFinite(v)) {
                   const inVal = unitToInches(v, unit);
-                  if (inVal >= 1.95 && inVal <= 24.05) {
-                    onChangeWidthInches(Math.max(2, Math.min(24, inVal)));
+                  if (inVal >= 2 && inVal <= 24) {
+                    onChangeWidthInches(inVal);
                   }
                 }
+              }}
+              onBlur={commitWidthDraft}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
               }}
               className="w-full bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[#3B82F6] rounded-md px-2.5 py-1.5 text-xs font-mono-tabular text-[var(--text-primary)] outline-none"
             />
           </div>
           <div>
             <label
-              htmlFor="print-height-display"
+              htmlFor={heightDisplayId}
               className="block text-[11px] text-[var(--text-muted)] mb-1"
             >
               Height ({unit})
             </label>
             <input
-              id="print-height-display"
+              id={heightDisplayId}
               type="text"
               readOnly
               value={displayHeightVal}

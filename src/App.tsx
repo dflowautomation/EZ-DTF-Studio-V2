@@ -3,17 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileArchive, PanelLeft, SlidersHorizontal } from 'lucide-react';
 import { ButtonHoverTooltip } from './components/ButtonHoverTooltip';
 import { CanvasStage } from './components/CanvasStage';
 import { LeftSidebar } from './components/LeftSidebar';
 import { MockupPreviewStage } from './components/MockupPreviewStage';
 import { PrepToolPopover } from './components/PrepToolPopover';
-import { PrintSpecsView, type DesignSpecSummary } from './components/PrintSpecsView';
+import type { DesignSpecSummary } from './components/PrintSpecsView';
 import { RightInspector } from './components/RightInspector';
 import { SettingsMenu } from './components/SettingsMenu';
-import { loadCroppedSource, renderDtfTransfer } from './dtf/dtfEngine';
+import { evictSourceCacheUrl, loadCroppedSource, renderDtfTransfer } from './dtf/dtfEngine';
 import {
   canvasToPngBlobUrl,
   cloneCanvas,
@@ -21,16 +21,9 @@ import {
   loadExactCanvas,
 } from './dtf/prepEngine';
 import {
-  INITIAL_PREP_INTERACTIVE_STATE,
+  createInitialPrepInteractiveState,
   type PrepInteractiveState,
 } from './dtf/prepStateTypes';
-import {
-  exportAllDesignsProductionZip,
-  exportCompositePng300Dpi,
-  exportDesignBundleZip,
-  exportLayeredPsd300Dpi,
-  exportSingleLayerPng300Dpi,
-} from './dtf/exporters';
 import { APPAREL_CATALOG, type ApparelType } from './dtf/apparelCatalog';
 import {
   BUILTIN_DESIGNS,
@@ -52,6 +45,12 @@ import {
   type WorkspaceTab,
 } from './dtf/types';
 
+const PrintSpecsView = lazy(() =>
+  import('./components/PrintSpecsView').then((m) => ({ default: m.PrintSpecsView }))
+);
+
+const loadExporters = () => import('./dtf/exporters');
+
 interface DesignSnapshot {
   sourceUrl: string;
   kind: DesignKind;
@@ -68,8 +67,15 @@ export default function App() {
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('mockup');
   const [surfaceMode, setSurfaceMode] = useState<SurfacePreviewMode>('garment');
   const [apparelId, setApparelId] = useState<ApparelType>('tshirt');
-  const [garmentFit, setGarmentFit] = useState<GarmentFit>('standard');
-  const [garmentSize, setGarmentSize] = useState<GarmentSize>('L');
+  const [garmentSpecByDesign, setGarmentSpecByDesign] = useState<
+    Record<string, { fit: GarmentFit; size: GarmentSize }>
+  >(() => {
+    const initial: Record<string, { fit: GarmentFit; size: GarmentSize }> = {};
+    for (const d of BUILTIN_DESIGNS) {
+      initial[d.id] = { fit: 'standard', size: 'L' };
+    }
+    return initial;
+  });
   const [theme, setTheme] = useState<AppTheme>(() => {
     try {
       const saved = window.localStorage.getItem('ezdtf_theme');
@@ -142,7 +148,7 @@ export default function App() {
   const [canvasBgPreset, setCanvasBgPreset] = useState<CanvasBgPreset>('white');
   const [canvasBgCustomHex, setCanvasBgCustomHex] = useState<string>('#1E293B');
   const [prepInteractive, setPrepInteractive] = useState<PrepInteractiveState>(
-    INITIAL_PREP_INTERACTIVE_STATE
+    () => createInitialPrepInteractiveState()
   );
   const [rawSourceCanvas, setRawSourceCanvas] = useState<HTMLCanvasElement | null>(null);
   const [exactSourceCanvas, setExactSourceCanvas] = useState<HTMLCanvasElement | null>(null);
@@ -157,13 +163,42 @@ export default function App() {
 
   const renderSeqRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
+  const ownedBlobUrlsRef = useRef<Set<string>>(new Set());
+  const aspectCacheRef = useRef<Map<string, number>>(new Map());
+  const layersByKeyRef = useRef<Record<string, DtfRenderResult['layers']>>({});
+  const designsRef = useRef(designs);
+  designsRef.current = designs;
+  const historyRef = useRef(historyByDesign);
+  historyRef.current = historyByDesign;
+
+  const scheduleRevokeBlobUrl = useCallback((url: string) => {
+    if (!url || !url.startsWith('blob:')) return;
+    ownedBlobUrlsRef.current.delete(url);
+    evictSourceCacheUrl(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, []);
+
+  useEffect(() => {
+    const owned = ownedBlobUrlsRef.current;
+    return () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      for (const url of owned) {
+        evictSourceCacheUrl(url);
+        URL.revokeObjectURL(url);
+      }
+      owned.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (!mobileDrawer && !prepInteractive.activeTool) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (prepInteractive.activeTool) {
-          setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE);
+          setPrepInteractive(createInitialPrepInteractiveState());
         } else {
           setMobileDrawer(null);
         }
@@ -176,7 +211,7 @@ export default function App() {
   useEffect(() => {
     if (workspaceTab === 'specs') {
       setMobileDrawer(null);
-      setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE);
+      setPrepInteractive(createInitialPrepInteractiveState());
     }
   }, [workspaceTab]);
 
@@ -184,6 +219,12 @@ export default function App() {
     () => designs.find((d) => d.id === activeDesignId) ?? designs[0] ?? null,
     [designs, activeDesignId]
   );
+
+  const activeGarmentSpec = activeDesign
+    ? garmentSpecByDesign[activeDesign.id] ?? { fit: 'standard' as GarmentFit, size: 'L' as GarmentSize }
+    : { fit: 'standard' as GarmentFit, size: 'L' as GarmentSize };
+  const garmentFit = activeGarmentSpec.fit;
+  const garmentSize = activeGarmentSpec.size;
 
   const activeApparel = useMemo(
     () => APPAREL_CATALOG.find((a) => a.id === apparelId) ?? APPAREL_CATALOG[0],
@@ -203,9 +244,12 @@ export default function App() {
 
   const handleChangeGarmentFit = useCallback(
     (nextFit: GarmentFit) => {
-      setGarmentFit(nextFit);
       if (!activeDesign) return;
       const spec = getGarmentSizeSpec(nextFit, garmentSize);
+      setGarmentSpecByDesign((prev) => ({
+        ...prev,
+        [activeDesign.id]: { fit: nextFit, size: garmentSize },
+      }));
       setWidthByDesign((prev) => ({ ...prev, [activeDesign.id]: spec.printWidthInches }));
     },
     [activeDesign, garmentSize]
@@ -213,12 +257,33 @@ export default function App() {
 
   const handleChangeGarmentSize = useCallback(
     (nextSize: GarmentSize) => {
-      setGarmentSize(nextSize);
       if (!activeDesign) return;
       const spec = getGarmentSizeSpec(garmentFit, nextSize);
+      setGarmentSpecByDesign((prev) => ({
+        ...prev,
+        [activeDesign.id]: { fit: garmentFit, size: nextSize },
+      }));
       setWidthByDesign((prev) => ({ ...prev, [activeDesign.id]: spec.printWidthInches }));
     },
     [activeDesign, garmentFit]
+  );
+
+  const handleSelectDesign = useCallback((nextId: string) => {
+    setSoloLayerId(null);
+    setLastPickedColor(null);
+    setPrepInteractive(createInitialPrepInteractiveState());
+    setActiveDesignId(nextId);
+  }, []);
+
+  const handleChangeVariation = useCallback(
+    (nextVar: GarmentVariation) => {
+      setSoloLayerId(null);
+      setVariation(nextVar);
+      if (canvasBgPreset !== 'transparency') {
+        setCanvasBgPreset(nextVar === 'white' ? 'white' : 'black');
+      }
+    },
+    [canvasBgPreset]
   );
 
   const activeLayerKey = activeDesign ? `${activeDesign.id}:${variation}` : '';
@@ -231,13 +296,20 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 4200);
   }, []);
 
-  // Preload true cropped aspect ratios for all loaded designs
+  // Preload true cropped aspect ratios only for uncached designs
   useEffect(() => {
     let cancelled = false;
+    const missing = designs.filter(
+      (d) => !aspectCacheRef.current.has(`${d.id}:${d.sourceUrl}:${Boolean(d.preserveExactCanvas)}`)
+    );
+    if (missing.length === 0) return;
+
     Promise.all(
-      designs.map(async (d) => {
+      missing.map(async (d) => {
+        const key = `${d.id}:${d.sourceUrl}:${Boolean(d.preserveExactCanvas)}`;
         try {
           const cropped = await loadCroppedSource(d.sourceUrl, Boolean(d.preserveExactCanvas));
+          aspectCacheRef.current.set(key, cropped.aspectRatio);
           return [d.id, cropped.aspectRatio] as const;
         } catch {
           return null;
@@ -245,10 +317,12 @@ export default function App() {
       })
     ).then((pairs) => {
       if (cancelled) return;
+      const valid = pairs.filter((p): p is readonly [string, number] => p !== null);
+      if (valid.length === 0) return;
       setAspectByDesign((prev) => {
         const next = { ...prev };
-        for (const p of pairs) {
-          if (p) next[p[0]] = p[1];
+        for (const [id, ar] of valid) {
+          next[id] = ar;
         }
         return next;
       });
@@ -286,7 +360,8 @@ export default function App() {
   // Clear solo isolate & close active prep tool when switching designs
   useEffect(() => {
     setSoloLayerId(null);
-    setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE);
+    setLastPickedColor(null);
+    setPrepInteractive(createInitialPrepInteractiveState());
   }, [activeDesign?.id]);
 
   useEffect(() => {
@@ -330,11 +405,11 @@ export default function App() {
 
         const whiteEffOverrides =
           variation === 'white'
-            ? buildEffectiveOverrides(whiteBaseOverrides, whiteResult?.layers, soloLayerId)
+            ? buildEffectiveOverrides(whiteBaseOverrides, layersByKeyRef.current[whiteLayerKey], soloLayerId)
             : whiteBaseOverrides;
         const blackEffOverrides =
           variation === 'black'
-            ? buildEffectiveOverrides(blackBaseOverrides, blackResult?.layers, soloLayerId)
+            ? buildEffectiveOverrides(blackBaseOverrides, layersByKeyRef.current[blackLayerKey], soloLayerId)
             : blackBaseOverrides;
 
         // Render active variation first for crisp perceived latency, then companion variation
@@ -349,6 +424,7 @@ export default function App() {
             layerOverrides: whiteEffOverrides,
           });
           if (renderSeqRef.current !== seq) return;
+          layersByKeyRef.current[whiteLayerKey] = wRes.layers;
           setWhiteResult(wRes);
           setAspectByDesign((prev) =>
             Math.abs((prev[activeDesign.id] ?? 0) - wRes.aspectRatio) > 0.002
@@ -366,6 +442,7 @@ export default function App() {
             layerOverrides: blackEffOverrides,
           });
           if (renderSeqRef.current !== seq) return;
+          layersByKeyRef.current[blackLayerKey] = bRes.layers;
           setBlackResult(bRes);
         } else {
           const bRes = await renderDtfTransfer({
@@ -378,6 +455,7 @@ export default function App() {
             layerOverrides: blackEffOverrides,
           });
           if (renderSeqRef.current !== seq) return;
+          layersByKeyRef.current[blackLayerKey] = bRes.layers;
           setBlackResult(bRes);
           setAspectByDesign((prev) =>
             Math.abs((prev[activeDesign.id] ?? 0) - bRes.aspectRatio) > 0.002
@@ -395,6 +473,7 @@ export default function App() {
             layerOverrides: whiteEffOverrides,
           });
           if (renderSeqRef.current !== seq) return;
+          layersByKeyRef.current[whiteLayerKey] = wRes.layers;
           setWhiteResult(wRes);
         }
       } catch (err) {
@@ -407,13 +486,15 @@ export default function App() {
     }, 60);
 
     return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeDesign,
     variation,
     activeSettings,
     activeWidthInches,
     layerOverridesByKey,
+    whiteLayerKey,
+    blackLayerKey,
+    buildEffectiveOverrides,
     soloLayerId,
   ]);
 
@@ -489,30 +570,48 @@ export default function App() {
 
   const handleUploadDesign = (file: File) => {
     const objectUrl = URL.createObjectURL(file);
-    const cleanName = file.name.replace(/\.[^.]+$/, '');
-    const id = `custom-${Date.now()}`;
-    const newDesign: DesignAsset = {
-      id,
-      name: cleanName,
-      shortName: cleanName.slice(0, 24),
-      fileSlug: cleanName.replace(/[^a-z0-9]+/gi, '_'),
-      sourceUrl: objectUrl,
-      kind: 'full-color',
-      defaultWidthInches: 10.0,
-      notes: 'Custom uploaded artwork prepared for 300 DPI direct-to-film printing.',
-      isCustomUpload: true,
-      preserveExactCanvas: true,
-    };
+    const cleanName = file.name.replace(/\.[^.]+$/, '') || 'Uploaded_Design';
+    const probe = new Image();
+    probe.onload = () => {
+      if (probe.naturalWidth <= 0 || probe.naturalHeight <= 0) {
+        URL.revokeObjectURL(objectUrl);
+        showToast(`"${cleanName}" has invalid image dimensions.`);
+        return;
+      }
+      ownedBlobUrlsRef.current.add(objectUrl);
+      const id = `custom-${Date.now()}`;
+      const newDesign: DesignAsset = {
+        id,
+        name: cleanName,
+        shortName: cleanName.slice(0, 24),
+        fileSlug: cleanName.replace(/[^a-z0-9]+/gi, '_') || 'uploaded_design',
+        sourceUrl: objectUrl,
+        kind: 'full-color',
+        defaultWidthInches: 10.0,
+        notes: 'Custom uploaded artwork prepared for 300 DPI direct-to-film printing.',
+        isCustomUpload: true,
+        preserveExactCanvas: true,
+      };
 
-    setDesigns((prev) => [...prev, newDesign]);
-    setSettingsByDesign((prev) => ({
-      ...prev,
-      [id]: getDefaultHalftoneSettings('full-color'),
-    }));
-    setWidthByDesign((prev) => ({ ...prev, [id]: 10.0 }));
-    setActiveDesignId(id);
-    setWorkspaceTab('studio');
-    showToast(`Loaded "${cleanName}" for 300 DPI DTF preparation`);
+      setDesigns((prev) => [...prev, newDesign]);
+      setSettingsByDesign((prev) => ({
+        ...prev,
+        [id]: getDefaultHalftoneSettings('full-color'),
+      }));
+      setWidthByDesign((prev) => ({ ...prev, [id]: 10.0 }));
+      setGarmentSpecByDesign((prev) => ({ ...prev, [id]: { fit: 'standard', size: 'L' } }));
+      setSoloLayerId(null);
+      setLastPickedColor(null);
+      setPrepInteractive(createInitialPrepInteractiveState());
+      setActiveDesignId(id);
+      setWorkspaceTab('studio');
+      showToast(`Loaded "${cleanName}" for 300 DPI DTF preparation`);
+    };
+    probe.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      showToast(`Could not load "${file.name}" — use PNG, JPG, or WebP.`);
+    };
+    probe.src = objectUrl;
   };
 
   // --- Printer Growth Left-Panel Prep Tool Handlers ---
@@ -529,12 +628,13 @@ export default function App() {
   const handleOpenPrepTool = useCallback(
     (tool: PrepToolId) => {
       if (!activeDesign) return;
+      setLastPickedColor(null);
       if (prepInteractive.activeTool === tool) {
-        setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE);
+        setPrepInteractive(createInitialPrepInteractiveState());
         return;
       }
       setPrepInteractive({
-        ...INITIAL_PREP_INTERACTIVE_STATE,
+        ...createInitialPrepInteractiveState(),
         activeTool: tool,
       });
       setWorkspaceTab('studio');
@@ -547,23 +647,42 @@ export default function App() {
     async (
       canvas: HTMLCanvasElement,
       toastLabel: string,
-      extra?: { vectorSvg?: string }
+      extra?: { vectorSvg?: string; targetDesignId?: string }
     ) => {
-      if (!activeDesign) return;
+      const targetId = extra?.targetDesignId ?? activeDesign?.id;
+      if (!targetId) return;
       try {
         const nextUrl = await canvasToPngBlobUrl(canvas);
+        const targetDesign = designsRef.current.find((d) => d.id === targetId);
+        if (!targetDesign) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        ownedBlobUrlsRef.current.add(nextUrl);
+
         const currentSnap: DesignSnapshot = {
-          sourceUrl: activeDesign.sourceUrl,
-          kind: activeDesign.kind,
-          preserveExactCanvas: activeDesign.preserveExactCanvas,
-          vectorSvg: activeDesign.vectorSvg,
+          sourceUrl: targetDesign.sourceUrl,
+          kind: targetDesign.kind,
+          preserveExactCanvas: targetDesign.preserveExactCanvas,
+          vectorSvg: targetDesign.vectorSvg,
         };
 
+        const prevEntry = historyRef.current[targetId] ?? { past: [], future: [] };
+        const evictedPast = prevEntry.past.length > 19 ? prevEntry.past.slice(0, -19) : [];
+        const keptPast = [...prevEntry.past.slice(-19), currentSnap];
+        const keptUrls = new Set(keptPast.map((s) => s.sourceUrl));
+        keptUrls.add(nextUrl);
+        for (const snap of [...evictedPast, ...prevEntry.future]) {
+          if (!keptUrls.has(snap.sourceUrl)) {
+            scheduleRevokeBlobUrl(snap.sourceUrl);
+          }
+        }
+
         setHistoryByDesign((prev) => {
-          const entry = prev[activeDesign.id] ?? { past: [], future: [] };
+          const entry = prev[targetId] ?? { past: [], future: [] };
           return {
             ...prev,
-            [activeDesign.id]: {
+            [targetId]: {
               past: [...entry.past.slice(-19), currentSnap],
               future: [],
             },
@@ -572,7 +691,7 @@ export default function App() {
 
         setDesigns((prev) =>
           prev.map((d) =>
-            d.id === activeDesign.id
+            d.id === targetId
               ? {
                   ...d,
                   sourceUrl: nextUrl,
@@ -585,7 +704,7 @@ export default function App() {
         );
         setAspectByDesign((prev) => ({
           ...prev,
-          [activeDesign.id]: canvas.width / Math.max(1, canvas.height),
+          [targetId]: canvas.width / Math.max(1, canvas.height),
         }));
         showToast(toastLabel);
       } catch (err) {
@@ -593,7 +712,7 @@ export default function App() {
         showToast('Could not save artwork edit — please retry');
       }
     },
-    [activeDesign, showToast]
+    [activeDesign?.id, scheduleRevokeBlobUrl, showToast]
   );
 
   const activeHistory = activeDesign
@@ -672,7 +791,11 @@ export default function App() {
 
   const handleFlattenToColor = useCallback(
     (hexColor: string | null) => {
-      if (!prepBaseCanvas) return;
+      if (!activeDesign || !prepBaseCanvas) return;
+      if (!activeDesign.preserveExactCanvas && !activeResult) {
+        showToast('Please wait for artwork separation to finish first');
+        return;
+      }
       const flattened = hexColor
         ? flattenImageToColor(prepBaseCanvas, hexColor)
         : cloneCanvas(prepBaseCanvas);
@@ -681,7 +804,7 @@ export default function App() {
         hexColor ? `Flattened artwork onto ${hexColor}` : 'Kept transparent background'
       );
     },
-    [prepBaseCanvas, handleCommitPrepCanvas]
+    [activeDesign, activeResult, prepBaseCanvas, handleCommitPrepCanvas, showToast]
   );
 
   const handleChangeCanvasBg = useCallback(
@@ -746,9 +869,26 @@ export default function App() {
       delete next[`${designId}:black`];
       return next;
     });
+    setGarmentSpecByDesign((prev) => {
+      const next = { ...prev };
+      delete next[designId];
+      return next;
+    });
 
-    if (target.sourceUrl.startsWith('blob:')) {
-      window.setTimeout(() => URL.revokeObjectURL(target.sourceUrl), 1000);
+    const deletedHistory = historyRef.current[designId];
+    setHistoryByDesign((prev) => {
+      const next = { ...prev };
+      delete next[designId];
+      return next;
+    });
+    delete layersByKeyRef.current[`${designId}:white`];
+    delete layersByKeyRef.current[`${designId}:black`];
+
+    scheduleRevokeBlobUrl(target.sourceUrl);
+    if (deletedHistory) {
+      for (const snap of [...deletedHistory.past, ...deletedHistory.future]) {
+        scheduleRevokeBlobUrl(snap.sourceUrl);
+      }
     }
     showToast(`Removed "${target.shortName}"`);
   };
@@ -770,15 +910,17 @@ export default function App() {
     if (!activeDesign) return;
     const key = `${activeDesign.id}:${targetVariation}`;
     runExport(
-      () =>
-        exportCompositePng300Dpi({
+      async () => {
+        const { exportCompositePng300Dpi } = await loadExporters();
+        await exportCompositePng300Dpi({
           design: activeDesign,
           variation: targetVariation,
           settings: activeSettings,
           widthInches: activeWidthInches,
           layerOverrides: layerOverridesByKey[key] ?? {},
           onProgress: setExportingLabel,
-        }),
+        });
+      },
       `Downloaded 300 DPI PNG (${activeExportWidthPx} × ${activeExportHeightPx} px)`
     );
   };
@@ -787,15 +929,17 @@ export default function App() {
     if (!activeDesign) return;
     const key = `${activeDesign.id}:${targetVariation}`;
     runExport(
-      () =>
-        exportLayeredPsd300Dpi({
+      async () => {
+        const { exportLayeredPsd300Dpi } = await loadExporters();
+        await exportLayeredPsd300Dpi({
           design: activeDesign,
           variation: targetVariation,
           settings: activeSettings,
           widthInches: activeWidthInches,
           layerOverrides: layerOverridesByKey[key] ?? {},
           onProgress: setExportingLabel,
-        }),
+        });
+      },
       `Downloaded 300 DPI Layered PSD (${targetVariation === 'white' ? 'White' : 'Black'} Shirt)`
     );
   };
@@ -803,8 +947,9 @@ export default function App() {
   const handleDownloadSingleLayer = (layerId: string) => {
     if (!activeDesign) return;
     runExport(
-      () =>
-        exportSingleLayerPng300Dpi({
+      async () => {
+        const { exportSingleLayerPng300Dpi } = await loadExporters();
+        await exportSingleLayerPng300Dpi({
           design: activeDesign,
           variation,
           settings: activeSettings,
@@ -812,7 +957,8 @@ export default function App() {
           layerId,
           layerOverrides: layerOverridesByKey[activeLayerKey] ?? {},
           onProgress: setExportingLabel,
-        }),
+        });
+      },
       'Downloaded isolated 300 DPI transparent layer PNG'
     );
   };
@@ -821,8 +967,9 @@ export default function App() {
     const targetDesign = designs.find((d) => d.id === designId);
     if (!targetDesign) return;
     runExport(
-      () =>
-        exportDesignBundleZip({
+      async () => {
+        const { exportDesignBundleZip } = await loadExporters();
+        await exportDesignBundleZip({
           design: targetDesign,
           settings:
             settingsByDesign[designId] ?? getDefaultHalftoneSettings(targetDesign.kind),
@@ -830,7 +977,8 @@ export default function App() {
           whiteOverrides: layerOverridesByKey[`${designId}:white`] ?? {},
           blackOverrides: layerOverridesByKey[`${designId}:black`] ?? {},
           onProgress: setExportingLabel,
-        }),
+        });
+      },
       `Downloaded White + Black Shirt 300 DPI ZIP for ${targetDesign.shortName}`
     );
   };
@@ -849,28 +997,32 @@ export default function App() {
 
     if (format === 'png') {
       runExport(
-        () =>
-          exportCompositePng300Dpi({
+        async () => {
+          const { exportCompositePng300Dpi } = await loadExporters();
+          await exportCompositePng300Dpi({
             design: targetDesign,
             variation: targetVariation,
             settings: dSettings,
             widthInches: dWidth,
             layerOverrides: overrides,
             onProgress: setExportingLabel,
-          }),
+          });
+        },
         `Downloaded 300 DPI PNG for ${targetDesign.shortName} (${targetVariation} shirt)`
       );
     } else {
       runExport(
-        () =>
-          exportLayeredPsd300Dpi({
+        async () => {
+          const { exportLayeredPsd300Dpi } = await loadExporters();
+          await exportLayeredPsd300Dpi({
             design: targetDesign,
             variation: targetVariation,
             settings: dSettings,
             widthInches: dWidth,
             layerOverrides: overrides,
             onProgress: setExportingLabel,
-          }),
+          });
+        },
         `Downloaded 300 DPI Layered PSD for ${targetDesign.shortName} (${targetVariation} shirt)`
       );
     }
@@ -879,8 +1031,9 @@ export default function App() {
   const handleExportAllBundle = () => {
     if (designs.length === 0) return;
     runExport(
-      () =>
-        exportAllDesignsProductionZip({
+      async () => {
+        const { exportAllDesignsProductionZip } = await loadExporters();
+        await exportAllDesignsProductionZip({
           items: designs.map((d) => ({
             design: d,
             settings: settingsByDesign[d.id] ?? getDefaultHalftoneSettings(d.kind),
@@ -889,7 +1042,8 @@ export default function App() {
             blackOverrides: layerOverridesByKey[`${d.id}:black`] ?? {},
           })),
           onProgress: setExportingLabel,
-        }),
+        });
+      },
       `Exported complete 300 DPI bundle (${designs.length} designs × White & Black shirts)`
     );
   };
@@ -903,6 +1057,20 @@ export default function App() {
         const dSettings = settingsByDesign[d.id] ?? getDefaultHalftoneSettings(d.kind);
         const isCurrent = d.id === activeDesign?.id;
 
+        const fallbackWhiteLayers = d.kind === 'full-color' ? 2 : 4;
+        const fallbackBlackLayers =
+          d.kind === 'full-color'
+            ? dSettings.blackShirtKeyline
+              ? 3
+              : 2
+            : d.kind === 'typographic-graphic'
+            ? dSettings.blackShirtKeyline || dSettings.blackShirtTypographicStyle === 'vivid-royal'
+              ? 5
+              : 4
+            : dSettings.blackShirtKeyline
+            ? 5
+            : 4;
+
         return {
           design: d,
           widthInches: wIn,
@@ -911,17 +1079,9 @@ export default function App() {
           exportHeightPx: Math.round(hIn * 300),
           settings: dSettings,
           whiteLayersCount:
-            isCurrent && whiteResult
-              ? whiteResult.layers.length
-              : d.kind === 'typographic-graphic'
-              ? 4
-              : 4,
+            isCurrent && whiteResult ? whiteResult.layers.length : fallbackWhiteLayers,
           blackLayersCount:
-            isCurrent && blackResult
-              ? blackResult.layers.length
-              : dSettings.blackShirtKeyline
-              ? 5
-              : 4,
+            isCurrent && blackResult ? blackResult.layers.length : fallbackBlackLayers,
           whiteInkPercent: isCurrent && whiteResult ? whiteResult.metrics.totalInkPercent : null,
           blackInkPercent: isCurrent && blackResult ? blackResult.metrics.totalInkPercent : null,
         };
@@ -970,16 +1130,11 @@ export default function App() {
   const leftSidebarProps = {
     designs,
     activeDesignId: activeDesign?.id ?? '',
-    onSelectDesign: setActiveDesignId,
+    onSelectDesign: handleSelectDesign,
     onUploadDesign: handleUploadDesign,
     onDeleteDesign: handleDeleteDesign,
     variation,
-    onChangeVariation: (nextVar: GarmentVariation) => {
-      setVariation(nextVar);
-      if (canvasBgPreset !== 'transparency') {
-        setCanvasBgPreset(nextVar === 'white' ? 'white' : 'black');
-      }
-    },
+    onChangeVariation: handleChangeVariation,
     settings: activeSettings,
     onChangeSettings: handleUpdateSettings,
     widthInches: activeWidthInches,
@@ -1004,7 +1159,7 @@ export default function App() {
     canvasBgCustomHex,
     onChangeCanvasBg: handleChangeCanvasBg,
     onOpenShirtColors: () => {
-      setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE);
+      setPrepInteractive(createInitialPrepInteractiveState());
       setWorkspaceTab('mockup');
       setMobileDrawer(null);
     },
@@ -1174,14 +1329,22 @@ export default function App() {
       {/* Main Workspace Area */}
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         {workspaceTab === 'specs' ? (
-          <PrintSpecsView
-            summaries={specSummaries}
-            unit={unit}
-            exportingLabel={exportingLabel}
-            onExportDesignFile={handleExportDesignFileFromSpecs}
-            onExportDesignBundle={handleExportDesignBundle}
-            onExportAllBundle={handleExportAllBundle}
-          />
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-[var(--text-muted)]">
+                Loading print specifications...
+              </div>
+            }
+          >
+            <PrintSpecsView
+              summaries={specSummaries}
+              unit={unit}
+              exportingLabel={exportingLabel}
+              onExportDesignFile={handleExportDesignFileFromSpecs}
+              onExportDesignBundle={handleExportDesignBundle}
+              onExportAllBundle={handleExportAllBundle}
+            />
+          </Suspense>
         ) : (
           <>
             {/* Docked Left Sidebar on lg+ */}
@@ -1231,6 +1394,7 @@ export default function App() {
                 canvasBgPreset={canvasBgPreset}
                 canvasBgCustomHex={canvasBgCustomHex}
                 prepBaseCanvas={prepBaseCanvas}
+                rawSourceCanvas={rawSourceCanvas}
                 prepInteractive={prepInteractive}
                 onPatchPrepInteractive={handlePatchPrepInteractive}
                 onPickCanvasColor={setLastPickedColor}
@@ -1240,18 +1404,23 @@ export default function App() {
             {/* Floating Prep Tool Popover positioned beside Left Side Panel */}
             {prepInteractive.activeTool && activeDesign && (
               <PrepToolPopover
+                activeDesignId={activeDesign.id}
                 tool={prepInteractive.activeTool}
                 baseCanvas={prepBaseCanvas}
                 rawSourceCanvas={rawSourceCanvas}
                 interactive={prepInteractive}
                 onPatchInteractive={handlePatchPrepInteractive}
-                onSwitchTool={(nextTool) =>
+                onSwitchTool={(nextTool) => {
+                  setLastPickedColor(null);
                   setPrepInteractive({
-                    ...INITIAL_PREP_INTERACTIVE_STATE,
+                    ...createInitialPrepInteractiveState(),
                     activeTool: nextTool,
-                  })
-                }
-                onClose={() => setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE)}
+                  });
+                }}
+                onClose={() => {
+                  setLastPickedColor(null);
+                  setPrepInteractive(createInitialPrepInteractiveState());
+                }}
                 onCommitCanvas={handleCommitPrepCanvas}
                 canUndo={activeHistory.past.length > 0}
                 canRedo={activeHistory.future.length > 0}

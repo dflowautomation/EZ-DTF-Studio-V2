@@ -15,7 +15,25 @@ interface CroppedSourceCache {
   aspectRatio: number;
 }
 
+const MAX_SOURCE_CACHE_ENTRIES = 16;
 const sourceCache = new Map<string, Promise<CroppedSourceCache>>();
+
+export function evictSourceCacheUrl(url: string): void {
+  if (!url) return;
+  for (const [key, entryPromise] of Array.from(sourceCache.entries())) {
+    if (key === `exact:${url}` || key === `crop:${url}`) {
+      sourceCache.delete(key);
+      void entryPromise
+        .then((res) => {
+          res.canvas.width = 0;
+          res.canvas.height = 0;
+        })
+        .catch(() => {
+          // ignore rejected entries
+        });
+    }
+  }
+}
 
 function createCanvas(width: number, height: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -34,7 +52,12 @@ export function loadCroppedSource(
 ): Promise<CroppedSourceCache> {
   const cacheKey = `${preserveExactCanvas ? 'exact:' : 'crop:'}${url}`;
   const existing = sourceCache.get(cacheKey);
-  if (existing) return existing;
+  if (existing) {
+    // Refresh LRU order
+    sourceCache.delete(cacheKey);
+    sourceCache.set(cacheKey, existing);
+    return existing;
+  }
 
   const promise = new Promise<CroppedSourceCache>((resolve, reject) => {
     const img = new Image();
@@ -42,6 +65,10 @@ export function loadCroppedSource(
     img.onload = () => {
       const srcW = img.naturalWidth;
       const srcH = img.naturalHeight;
+      if (srcW <= 0 || srcH <= 0) {
+        reject(new Error(`Invalid artwork dimensions from ${url}`));
+        return;
+      }
       const temp = createCanvas(srcW, srcH);
       const tctx = temp.getContext('2d', { willReadFrequently: true });
       if (!tctx) {
@@ -64,7 +91,7 @@ export function loadCroppedSource(
 
       // Detect whether uploaded artwork already carries transparent pixels
       let hasTransparency = false;
-      for (let i = 3; i < data.length; i += 16) {
+      for (let i = 3; i < data.length; i += 4) {
         if (data[i] < 245) {
           hasTransparency = true;
           break;
@@ -84,8 +111,8 @@ export function loadCroppedSource(
       // Sample corners to tightly crop blank white paper margins on opaque JPGs
       let minX = srcW;
       let minY = srcH;
-      let maxX = 0;
-      let maxY = 0;
+      let maxX = -1;
+      let maxY = -1;
 
       for (let y = 0; y < srcH; y++) {
         for (let x = 0; x < srcW; x++) {
@@ -105,7 +132,7 @@ export function loadCroppedSource(
         }
       }
 
-      if (minX >= maxX || minY >= maxY) {
+      if (minX > maxX || minY > maxY) {
         minX = 0;
         minY = 0;
         maxX = srcW - 1;
@@ -133,9 +160,28 @@ export function loadCroppedSource(
     };
     img.onerror = () => reject(new Error(`Failed to load artwork from ${url}`));
     img.src = url;
+  }).catch((err) => {
+    sourceCache.delete(cacheKey);
+    throw err;
   });
 
   sourceCache.set(cacheKey, promise);
+  while (sourceCache.size > MAX_SOURCE_CACHE_ENTRIES) {
+    const oldestKey = sourceCache.keys().next().value;
+    if (!oldestKey) break;
+    const evicted = sourceCache.get(oldestKey);
+    sourceCache.delete(oldestKey);
+    if (evicted) {
+      void evicted
+        .then((res) => {
+          res.canvas.width = 0;
+          res.canvas.height = 0;
+        })
+        .catch(() => {
+          // ignore rejected entries
+        });
+    }
+  }
   return promise;
 }
 
@@ -370,28 +416,49 @@ export async function renderDtfTransfer(params: {
   dpi?: number;
   maxWorkingWidth?: number; // omit for full 300 DPI export!
   layerOverrides?: Record<string, LayerOverride>;
+  skipUnderbase?: boolean;
 }): Promise<DtfRenderResult> {
   const {
     design,
     variation,
     settings,
-    widthInches,
-    dpi = 300,
+    widthInches: rawWidthInches,
+    dpi: rawDpi = 300,
     maxWorkingWidth,
     layerOverrides = {},
+    skipUnderbase = false,
   } = params;
 
+  const widthInches =
+    Number.isFinite(rawWidthInches) && rawWidthInches > 0 ? rawWidthInches : design.defaultWidthInches || 10;
+  const dpi = Number.isFinite(rawDpi) && rawDpi > 0 ? rawDpi : 300;
+
   const cropped = await loadCroppedSource(design.sourceUrl, Boolean(design.preserveExactCanvas));
-  const heightInches = widthInches / cropped.aspectRatio;
+  const safeAspect = Number.isFinite(cropped.aspectRatio) && cropped.aspectRatio > 0 ? cropped.aspectRatio : 1;
+  const heightInches = widthInches / safeAspect;
   const exportWidthPx = Math.max(100, Math.round(widthInches * dpi));
   const exportHeightPx = Math.max(100, Math.round(heightInches * dpi));
 
   let w = exportWidthPx;
   let h = exportHeightPx;
-  if (maxWorkingWidth && w > maxWorkingWidth) {
-    const scale = maxWorkingWidth / w;
-    w = Math.round(w * scale);
-    h = Math.round(h * scale);
+  if (maxWorkingWidth && Math.max(w, h) > maxWorkingWidth) {
+    const scale = maxWorkingWidth / Math.max(w, h);
+    w = Math.max(1, Math.round(w * scale));
+    h = Math.max(1, Math.round(h * scale));
+  }
+
+  // Enforce safe browser canvas dimension and pixel-area ceilings
+  const MAX_CANVAS_DIM = 8192;
+  const MAX_CANVAS_AREA = 33_554_432;
+  if (w > MAX_CANVAS_DIM || h > MAX_CANVAS_DIM) {
+    const dimScale = MAX_CANVAS_DIM / Math.max(w, h);
+    w = Math.max(1, Math.round(w * dimScale));
+    h = Math.max(1, Math.round(h * dimScale));
+  }
+  if (w * h > MAX_CANVAS_AREA) {
+    const areaScale = Math.sqrt(MAX_CANVAS_AREA / (w * h));
+    w = Math.max(1, Math.round(w * areaScale));
+    h = Math.max(1, Math.round(h * areaScale));
   }
 
   // Draw cropped original onto working canvas
@@ -416,6 +483,7 @@ export async function renderDtfTransfer(params: {
   const layersList: InternalLayerDef[] = [];
   let artworkPixelCount = 0;
   let halftonedDarkPixels = 0;
+  let interiorMaskForMetrics: Uint8Array | null = null;
 
   if (design.kind === 'full-color') {
     // ------------------------------------------------------------------
@@ -445,9 +513,11 @@ export async function renderDtfTransfer(params: {
       2,
       (settings.protectFineEdges ? 0.08 : 0.025) * workingPpi
     );
+    const transitionBandPx = Math.max(2, 0.045 * workingPpi);
     const darkDist = settings.enabled
-      ? computeDistanceField(darkMask, w, h, Math.ceil(edgeProtectPx + 10))
+      ? computeDistanceField(darkMask, w, h, Math.ceil(edgeProtectPx + transitionBandPx + 4))
       : null;
+    interiorMaskForMetrics = fgMask;
 
     const needKeyline = variation === 'black' && settings.blackShirtKeyline;
     let outerDist: Float32Array | null = null;
@@ -509,7 +579,7 @@ export async function renderDtfTransfer(params: {
 
         if (settings.enabled && darkDist && darkMask[i] && darkDist[i] > edgeProtectPx) {
           halftonedDarkPixels++;
-          const ramp = Math.min(1, (darkDist[i] - edgeProtectPx) / Math.max(2, 0.045 * workingPpi));
+          const ramp = Math.min(1, (darkDist[i] - edgeProtectPx) / transitionBandPx);
           const targetDensity = 0.92 - ramp * (0.92 - interiorInkDensity);
           if (sampleHalftoneInk(x, y, targetDensity, cellPx, cosA, sinA, settings.dotShape)) {
             writePixel(layerDarkHalftone, o, r, g, b, a);
@@ -542,6 +612,8 @@ export async function renderDtfTransfer(params: {
 
     for (let i = 0; i < totalPixels; i++) {
       const o = i * 4;
+      const srcAlpha = src[o + 3];
+      if (srcAlpha < 16) continue;
       const r = src[o];
       const g = src[o + 1];
       const b = src[o + 2];
@@ -554,7 +626,7 @@ export async function renderDtfTransfer(params: {
       }
 
       // Smooth ramp out of white background to eliminate JPEG mosquito noise
-      let a = Math.min(1, Math.max(0, (distWhite - 18) / 26));
+      let a = Math.min(1, Math.max(0, (distWhite - 18) / 26)) * (srcAlpha / 255);
       if (settings.hardAlphaDTF) {
         a = a >= 0.42 ? 1 : 0;
       }
@@ -587,18 +659,21 @@ export async function renderDtfTransfer(params: {
     // Detect enclosed interior white text inside the bottom loading bar ("LOADING.......")
     const exteriorWhite = computeExteriorBackgroundMask(src, w, h, 224);
     const barTextMask = new Uint8Array(totalPixels);
-    const barMinY = Math.floor(h * 0.76);
-    const barMaxY = Math.floor(h * 0.96);
-    const barMaxX = Math.floor(w * 0.65);
-    for (let y = barMinY; y < barMaxY; y++) {
-      const row = y * w;
-      for (let x = 0; x < barMaxX; x++) {
-        const idx = row + x;
-        if (!exteriorWhite[idx] && !foregroundMask[idx]) {
-          barTextMask[idx] = 1;
+    if (design.id === 'happy-movers') {
+      const barMinY = Math.floor(h * 0.76);
+      const barMaxY = Math.floor(h * 0.96);
+      const barMaxX = Math.floor(w * 0.65);
+      for (let y = barMinY; y < barMaxY; y++) {
+        const row = y * w;
+        for (let x = 0; x < barMaxX; x++) {
+          const idx = row + x;
+          if (!exteriorWhite[idx] && !foregroundMask[idx] && src[idx * 4 + 3] >= 16) {
+            barTextMask[idx] = 1;
+          }
         }
       }
     }
+    interiorMaskForMetrics = foregroundMask;
 
     // Optional outer keyline for Black Shirt Vivid Royal or when user toggles keyline
     const needKeyline =
@@ -773,6 +848,7 @@ export async function renderDtfTransfer(params: {
     for (let i = 0; i < totalPixels; i++) {
       if (exteriorWhite[i]) continue;
       const o = i * 4;
+      if (src[o + 3] < 16) continue;
       const lum = 0.299 * src[o] + 0.587 * src[o + 1] + 0.114 * src[o + 2];
       interiorMask[i] = 1;
       artworkPixelCount++;
@@ -780,17 +856,19 @@ export async function renderDtfTransfer(params: {
         deepDarkMask[i] = 1;
       }
     }
+    interiorMaskForMetrics = interiorMask;
 
     // Compute distance inside deep black areas to distinguish bold thin outlines vs wide mouth fills
     const lineProtectPx = Math.max(
       1.8,
       (settings.protectFineEdges ? 0.068 : 0.022) * workingPpi
     );
+    const lineTransitionPx = Math.max(2, 0.04 * workingPpi);
     const darkInteriorDist = computeDistanceField(
       deepDarkMask,
       w,
       h,
-      Math.ceil(lineProtectPx + 10)
+      Math.ceil(lineProtectPx + lineTransitionPx + 4)
     );
 
     // Compute outer distance from interiorMask for clean optional white contour on Black Shirt
@@ -953,7 +1031,7 @@ export async function renderDtfTransfer(params: {
               writePixel(layerLinework, o, 15, 17, 22, 255);
             } else {
               halftonedDarkPixels++;
-              const ramp = Math.min(1, (d - lineProtectPx) / Math.max(2, 0.04 * workingPpi));
+              const ramp = Math.min(1, (d - lineProtectPx) / lineTransitionPx);
               const targetDensity = 0.92 - ramp * (0.92 - darkVentDensity);
               if (sampleHalftoneInk(x, y, targetDensity, cellPx, cosA, sinA, settings.dotShape)) {
                 writePixel(layerDarkHalftone, o, 17, 19, 24, 255);
@@ -1023,12 +1101,13 @@ export async function renderDtfTransfer(params: {
 
   // Measure real final composite pixels & build the DTF White Underbase Inspection Map
   const compData = compCtx.getImageData(0, 0, w, h).data;
-  const underbaseCanvas = createCanvas(w, h);
-  const ubCtx = underbaseCanvas.getContext('2d')!;
-  const ubImg = ubCtx.createImageData(w, h);
-  const ub = ubImg.data;
+  const underbaseCanvas = skipUnderbase ? createCanvas(1, 1) : createCanvas(w, h);
+  const ubCtx = skipUnderbase ? null : underbaseCanvas.getContext('2d');
+  const ubImg = ubCtx ? ubCtx.createImageData(w, h) : null;
+  const ub = ubImg ? ubImg.data : null;
 
   let opaqueInkCount = 0;
+  let interiorOpaqueInkCount = 0;
   let semiTransparentCount = 0;
 
   for (let i = 0; i < totalPixels; i++) {
@@ -1036,27 +1115,36 @@ export async function renderDtfTransfer(params: {
     const a = compData[o + 3];
     if (a >= 128) {
       opaqueInkCount++;
-      // Show white underbase deposit in crisp cyan-white highlight so user can inspect ink breathability
-      ub[o] = 224;
-      ub[o + 1] = 242;
-      ub[o + 2] = 254;
-      ub[o + 3] = 255;
+      if (!interiorMaskForMetrics || interiorMaskForMetrics[i]) {
+        interiorOpaqueInkCount++;
+      }
+      if (ub) {
+        // Show white underbase deposit in crisp cyan-white highlight so user can inspect ink breathability
+        ub[o] = 224;
+        ub[o + 1] = 242;
+        ub[o + 2] = 254;
+        ub[o + 3] = 255;
+      }
     } else if (a > 12) {
       semiTransparentCount++;
-      // Flag any semi-transparent pixels in amber warning tint on the underbase map
-      ub[o] = 245;
-      ub[o + 1] = 158;
-      ub[o + 2] = 11;
-      ub[o + 3] = 210;
+      if (ub) {
+        // Flag any semi-transparent pixels in amber warning tint on the underbase map
+        ub[o] = 245;
+        ub[o + 1] = 158;
+        ub[o + 2] = 11;
+        ub[o + 3] = 210;
+      }
     }
   }
-  ubCtx.putImageData(ubImg, 0, 0);
+  if (ubCtx && ubImg) {
+    ubCtx.putImageData(ubImg, 0, 0);
+  }
 
   const totalInkPercent = (opaqueInkCount / totalPixels) * 100;
   const artworkAreaPercent = (artworkPixelCount / totalPixels) * 100;
   const openFabricPercent =
     artworkPixelCount > 0
-      ? Math.max(0, Math.min(100, ((artworkPixelCount - opaqueInkCount) / artworkPixelCount) * 100))
+      ? Math.max(0, Math.min(100, ((artworkPixelCount - interiorOpaqueInkCount) / artworkPixelCount) * 100))
       : 100;
   const halftonedDarkPercent =
     artworkPixelCount > 0 ? Math.min(100, (halftonedDarkPixels / artworkPixelCount) * 100) : 0;

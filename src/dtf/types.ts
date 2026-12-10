@@ -351,6 +351,21 @@ export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
       blackShirtIllustrationStyle: 'knockout-soft',
     };
   }
+  if (kind === 'full-color') {
+    return {
+      enabled: true,
+      lpi: 40,
+      angle: 45,
+      dotShape: 'circle',
+      darkThreshold: 68,
+      softnessVentilation: 30,
+      protectFineEdges: true,
+      hardAlphaDTF: true,
+      blackShirtKeyline: false,
+      blackShirtTypographicStyle: 'inverted-white',
+      blackShirtIllustrationStyle: 'knockout-soft',
+    };
+  }
   return {
     enabled: true,
     lpi: 40,

@@ -52,45 +52,50 @@ export interface PrepInteractiveState {
   levelsHoverRgb: HoverRgbInfo;
 }
 
-export const INITIAL_PREP_INTERACTIVE_STATE: PrepInteractiveState = {
-  activeTool: null,
-  previewCanvas: null,
-  compareOriginal: false,
-  selectionMode: 'entire',
-  selectionRegion: null,
-  cropActive: false,
-  cropRect: { x: 0.06, y: 0.06, w: 0.88, h: 0.88 },
-  eraserActive: false,
-  eraserBrushType: 'circle',
-  eraserSizePx: 28,
-  eraserStrokes: [],
-  clickPickPurpose: 'none',
-  recolorBrushActive: false,
-  recolorBrushColor: '#FFFFFF',
-  recolorBrushSizePx: 26,
-  recolorBrushMode: 'anything',
-  recolorStrokes: [],
-  strayIslands: [],
-  strayRemoveIds: new Set<number>(),
-  strayBrushMode: 'toggle',
-  marks: [],
-  selectedMarkId: null,
-  moveElementActive: false,
-  moveOffset: { dx: 0, dy: 0 },
-  levelsHoverRgb: { before: null, after: null },
-};
+export function createInitialPrepInteractiveState(): PrepInteractiveState {
+  return {
+    activeTool: null,
+    previewCanvas: null,
+    compareOriginal: false,
+    selectionMode: 'entire',
+    selectionRegion: null,
+    cropActive: false,
+    cropRect: { x: 0.06, y: 0.06, w: 0.88, h: 0.88 },
+    eraserActive: false,
+    eraserBrushType: 'circle',
+    eraserSizePx: 28,
+    eraserStrokes: [],
+    clickPickPurpose: 'none',
+    recolorBrushActive: false,
+    recolorBrushColor: '#FFFFFF',
+    recolorBrushSizePx: 26,
+    recolorBrushMode: 'anything',
+    recolorStrokes: [],
+    strayIslands: [],
+    strayRemoveIds: new Set<number>(),
+    strayBrushMode: 'toggle',
+    marks: [],
+    selectedMarkId: null,
+    moveElementActive: false,
+    moveOffset: { dx: 0, dy: 0 },
+    levelsHoverRgb: { before: null, after: null },
+  };
+}
+
+export const INITIAL_PREP_INTERACTIVE_STATE: PrepInteractiveState =
+  createInitialPrepInteractiveState();
 
 export const CANVAS_BG_SWATCHES: Array<{
   id: 'transparency' | 'white' | 'black' | 'red' | 'royal' | 'green' | 'grey' | 'gold';
   label: string;
   hex: string | null;
 }> = [
-  { id: 'transparency', label: 'Transparency checkerboard', hex: null },
-  { id: 'white', label: 'White preview background', hex: '#FFFFFF' },
-  { id: 'black', label: 'Black preview background', hex: '#0B0D12' },
-  { id: 'red', label: 'Crimson red preview background', hex: '#C81E32' },
-  { id: 'royal', label: 'Royal blue preview background', hex: '#0C44A8' },
-  { id: 'green', label: 'Forest green preview background', hex: '#3D7A52' },
-  { id: 'grey', label: 'Heather grey preview background', hex: '#8B9099' },
-  { id: 'gold', label: 'Athletic gold preview background', hex: '#F59E0B' },
-];
+    { id: 'transparency', label: 'Transparency checkerboard', hex: null },
+    { id: 'white', label: 'White preview background', hex: '#FFFFFF' },
+    { id: 'black', label: 'Black preview background', hex: '#0B0D12' },
+    { id: 'red', label: 'Crimson red preview background', hex: '#C81E32' },
+    { id: 'royal', label: 'Royal blue preview background', hex: '#0C44A8' },
+    { id: 'green', label: 'Forest green preview background', hex: '#3D7A52' },
+    { id: 'grey', label: 'Heather grey preview background', hex: '#8B9099' },
+    { id: 'gold', label: 'Athletic gold preview background', hex: '#F59E0B' },
+  ];

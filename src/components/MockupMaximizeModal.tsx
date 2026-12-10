@@ -186,18 +186,54 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const loupeRef = useRef<HTMLCanvasElement>(null);
   const stageWrapperRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<ActiveGesture | null>(null);
 
-  // Escape key returns to original preview
+  // Focus trap, initial focus, focus restoration & Escape key handling
   useEffect(() => {
+    const previousFocused = document.activeElement as HTMLElement | null;
+    const dialogEl = dialogRef.current;
+    if (dialogEl) {
+      const firstFocusable = dialogEl.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      (firstFocusable ?? dialogEl).focus();
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         onMinimize();
+        return;
+      }
+      if (e.key === 'Tab' && dialogEl) {
+        const focusables = Array.from(
+          dialogEl.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || !dialogEl.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !dialogEl.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (previousFocused && typeof previousFocused.focus === 'function') {
+        previousFocused.focus();
+      }
+    };
   }, [onMinimize]);
 
   // Render high-res mockup inside modal & capture exact rendered transfer bounds
@@ -458,13 +494,15 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={`Maximized ${isWhite ? 'Light' : 'Dark'} ${apparel.label} Mockup Editor`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onMinimize();
       }}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5 outline-none"
     >
       <div className="w-full max-w-[1380px] h-[calc(100dvh-16px)] sm:h-[calc(100dvh-40px)] bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         {/* Modal Header */}
@@ -535,13 +573,16 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
 
             <button
               type="button"
+              disabled={loupeActive}
               onClick={() => setShowGuides((v) => !v)}
               data-tooltip={
-                showGuides
+                loupeActive
+                  ? 'Turn off Loupe to toggle on-canvas guides'
+                  : showGuides
                   ? 'Hide on-canvas resize and rotation handles'
                   : 'Show on-canvas resize and rotation handles'
               }
-              className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 ${
                 showGuides && !loupeActive
                   ? 'bg-[var(--bg-active)] border-[var(--border-strong)] text-[var(--text-primary)]'
                   : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -571,7 +612,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
 
             <button
               type="button"
-              disabled={loadingTemplates}
+              disabled={loadingTemplates || !activeTemplate}
               data-tooltip="Save this maximized garment mockup as a PNG image"
               onClick={() => onSaveMockup(canvasRef.current, variation)}
               className="px-2.5 py-1.5 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -651,8 +692,18 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                       <button
                         type="button"
                         aria-label="Rotate artwork"
-                        data-tooltip="Drag to rotate artwork angle (snaps every 45°)"
+                        data-tooltip="Drag to rotate artwork angle (snaps every 45°). Use Left/Right arrows for 5° steps."
                         onPointerDown={startRotateGesture}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                            e.preventDefault();
+                            const step = e.key === 'ArrowRight' ? 5 : -5;
+                            let next = extraRotationDeg + step;
+                            while (next > 180) next -= 360;
+                            while (next < -180) next += 360;
+                            onChangeExtraRotationDeg(next);
+                          }
+                        }}
                         className="w-6 h-6 rounded-full bg-white border-2 border-[#2563EB] text-[#2563EB] shadow-md flex items-center justify-center hover:scale-110 transition-transform cursor-grab active:cursor-grabbing"
                       >
                         <RotateCw className="w-3 h-3" />
@@ -673,8 +724,28 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                         key={corner.id}
                         type="button"
                         aria-label={`Resize artwork from ${corner.id} corner`}
-                        data-tooltip="Drag corner handle to resize artwork proportionally"
+                        data-tooltip="Drag corner handle to resize artwork proportionally, or use Arrow keys"
                         onPointerDown={startResizeGesture}
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === 'ArrowUp' ||
+                            e.key === 'ArrowRight' ||
+                            e.key === 'ArrowDown' ||
+                            e.key === 'ArrowLeft'
+                          ) {
+                            e.preventDefault();
+                            const grow = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1;
+                            if (isFullTorsoPlacement) {
+                              onChangeWidthInches(
+                                Math.max(2, Math.min(24, Number((widthInches + grow * 0.25).toFixed(2))))
+                              );
+                            } else {
+                              onChangeCustomScale(
+                                Math.max(0.45, Math.min(1.85, Number((customScale + grow * 0.05).toFixed(2))))
+                              );
+                            }
+                          }
+                        }}
                         className={`absolute ${corner.pos} ${corner.cursor} w-5 h-5 sm:w-4 sm:h-4 rounded-sm bg-white border-2 border-[#2563EB] shadow-md hover:scale-125 transition-transform`}
                       />
                     ))}

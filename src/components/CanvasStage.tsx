@@ -38,6 +38,7 @@ interface CanvasStageProps {
   canvasBgPreset: CanvasBgPreset;
   canvasBgCustomHex: string;
   prepBaseCanvas: HTMLCanvasElement | null;
+  rawSourceCanvas: HTMLCanvasElement | null;
   prepInteractive: PrepInteractiveState;
   onPatchPrepInteractive: (patch: Partial<PrepInteractiveState>) => void;
   onPickCanvasColor: (picked: {
@@ -64,12 +65,16 @@ const CanvasMirror: React.FC<{
 
   useEffect(() => {
     const dest = ref.current;
-    if (!dest || !source) return;
+    if (!dest) return;
+    const ctx = dest.getContext('2d');
+    if (!source) {
+      if (ctx) ctx.clearRect(0, 0, dest.width, dest.height);
+      return;
+    }
     if (dest.width !== source.width || dest.height !== source.height) {
       dest.width = source.width;
       dest.height = source.height;
     }
-    const ctx = dest.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, dest.width, dest.height);
     ctx.imageSmoothingEnabled = !pixelated;
@@ -139,6 +144,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   canvasBgPreset,
   canvasBgCustomHex,
   prepBaseCanvas,
+  rawSourceCanvas,
   prepInteractive,
   onPatchPrepInteractive,
   onPickCanvasColor,
@@ -146,6 +152,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const [zoom, setZoom] = useState<number>(1);
   const [loupeEnabled, setLoupeEnabled] = useState<boolean>(false);
   const [hoverNorm, setHoverNorm] = useState<{ x: number; y: number } | null>(null);
+  const [straySelectorOverlay, setStraySelectorOverlay] = useState<
+    | null
+    | { mode: 'square' | 'circle'; rect: { x: number; y: number; w: number; h: number } }
+    | { mode: 'custom'; points: Array<{ x: number; y: number }> }
+  >(null);
   const [loupeTarget, setLoupeTarget] = useState<{ x: number; y: number }>({
     x: 0.42,
     y: 0.56,
@@ -157,18 +168,62 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   // Local pointer-drag state for interactive tools
   const dragModeRef = useRef<
     | null
-    | { type: 'eraser' }
-    | { type: 'recolor' }
+    | {
+        type: 'eraser';
+        baseStrokes: PrepInteractiveState['eraserStrokes'];
+        activeStroke: PrepInteractiveState['eraserStrokes'][number];
+      }
+    | {
+        type: 'recolor';
+        baseStrokes: PrepInteractiveState['recolorStrokes'];
+        activeStroke: PrepInteractiveState['recolorStrokes'][number];
+      }
     | { type: 'select-box'; startX: number; startY: number; shape: 'rectangle' | 'circle' }
     | { type: 'select-lasso'; points: Array<{ x: number; y: number }> }
+    | { type: 'stray-eraser'; toggledIds: Set<number> }
+    | { type: 'stray-box'; startX: number; startY: number; shape: 'square' | 'circle' }
+    | { type: 'stray-lasso'; points: Array<{ x: number; y: number }> }
     | { type: 'move-element'; startX: number; startY: number; origDx: number; origDy: number }
-    | { type: 'drag-mark'; markId: string }
+    | { type: 'drag-mark'; markId: string; baseMarks: PrepInteractiveState['marks'] }
     | { type: 'crop'; handle: 'move' | 'nw' | 'ne' | 'sw' | 'se'; startX: number; startY: number; orig: { x: number; y: number; w: number; h: number } }
   >(null);
 
   const inlineLoupeCanvasRef = useRef<HTMLCanvasElement>(null);
   const macroLoupeCanvasRef = useRef<HTMLCanvasElement>(null);
   const artFrameRef = useRef<HTMLDivElement>(null);
+  const pendingMovePatchRef = useRef<Partial<PrepInteractiveState> | null>(null);
+  const moveRafRef = useRef<number | null>(null);
+
+  const scheduleMovePatch = (patch: Partial<PrepInteractiveState>) => {
+    pendingMovePatchRef.current = { ...(pendingMovePatchRef.current ?? {}), ...patch };
+    if (moveRafRef.current !== null) return;
+    moveRafRef.current = window.requestAnimationFrame(() => {
+      moveRafRef.current = null;
+      const pending = pendingMovePatchRef.current;
+      pendingMovePatchRef.current = null;
+      if (pending) onPatchPrepInteractive(pending);
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (moveRafRef.current !== null) {
+        window.cancelAnimationFrame(moveRafRef.current);
+        moveRafRef.current = null;
+      }
+      pendingMovePatchRef.current = null;
+    };
+  }, []);
+
+  const baseDisplayCanvas = getSourceForMode(activeResult, surfaceMode);
+  const displayCanvas =
+    prepInteractive.activeTool && prepInteractive.previewCanvas && !prepInteractive.compareOriginal
+      ? prepInteractive.previewCanvas
+      : prepInteractive.activeTool === 'bg-remove' && !prepInteractive.compareOriginal && rawSourceCanvas
+      ? rawSourceCanvas
+      : prepInteractive.activeTool && prepInteractive.compareOriginal && prepBaseCanvas
+      ? prepBaseCanvas
+      : baseDisplayCanvas;
 
   useEffect(() => {
     if (designKind === 'typographic-graphic') {
@@ -184,10 +239,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
   // Render inline floating 4x circular magnifier loupe
   useEffect(() => {
-    if (!loupeEnabled || !hoverNorm || !activeResult) return;
+    if (!loupeEnabled || !hoverNorm || !displayCanvas) return;
     const dest = inlineLoupeCanvasRef.current;
-    const src = getSourceForMode(activeResult, surfaceMode);
-    if (!dest || !src) return;
+    const src = displayCanvas;
+    if (!dest || !src || src.width <= 0 || src.height <= 0) return;
 
     const ctx = dest.getContext('2d');
     if (!ctx) return;
@@ -196,7 +251,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     dest.height = size;
     ctx.clearRect(0, 0, size, size);
 
-    const sampleSize = Math.round(Math.min(src.width, src.height) * 0.14);
+    const sampleSize = Math.min(
+      src.width,
+      src.height,
+      Math.max(1, Math.round(Math.min(src.width, src.height) * 0.14))
+    );
     const sx = Math.max(
       0,
       Math.min(src.width - sampleSize, Math.round(hoverNorm.x * src.width - sampleSize / 2))
@@ -208,7 +267,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(src, sx, sy, sampleSize, sampleSize, 0, 0, size, size);
-  }, [loupeEnabled, hoverNorm, activeResult, surfaceMode]);
+  }, [loupeEnabled, hoverNorm, displayCanvas]);
 
   // Render dedicated Halftone Loupe Macro Inspector canvas
   useEffect(() => {
@@ -218,6 +277,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     if (!result || !dest) return;
 
     const src = result.compositeCanvas;
+    if (src.width <= 0 || src.height <= 0) return;
     const ctx = dest.getContext('2d');
     if (!ctx) return;
     const size = 560;
@@ -225,7 +285,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     dest.height = size;
     ctx.clearRect(0, 0, size, size);
 
-    const sampleSpan = Math.max(40, Math.round(Math.min(src.width, src.height) / loupeZoom));
+    const sampleSpan = Math.min(
+      src.width,
+      src.height,
+      Math.max(40, Math.round(Math.min(src.width, src.height) / loupeZoom))
+    );
     const sx = Math.max(
       0,
       Math.min(src.width - sampleSpan, Math.round(loupeTarget.x * src.width - sampleSpan / 2))
@@ -254,6 +318,19 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       prepInteractive.activeTool === 'move-element') &&
     prepInteractive.selectionMode !== 'entire';
 
+  const pointInNormPolygon = (x: number, y: number, pts: Array<{ x: number; y: number }>) => {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i].x;
+      const yi = pts[i].y;
+      const xj = pts[j].x;
+      const yj = pts[j].y;
+      const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-9) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  };
+
   const handleArtPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = artFrameRef.current;
     if (!el || !prepInteractive.activeTool) return;
@@ -261,7 +338,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     // 1. Click color picker (Remove By Color / Recolor Eyedropper / Recolor By Click)
     if (prepInteractive.clickPickPurpose !== 'none') {
-      const sampleTarget = prepBaseCanvas ?? getSourceForMode(activeResult, surfaceMode);
+      const sampleTarget =
+        prepInteractive.clickPickPurpose === 'bg-color' && rawSourceCanvas
+          ? rawSourceCanvas
+          : prepBaseCanvas ?? getSourceForMode(activeResult, surfaceMode);
       const rgb = samplePixelRgb(sampleTarget, pt.x, pt.y) ?? [255, 255, 255];
       onPickCanvasColor({
         hex: rgbToHex(rgb[0], rgb[1], rgb[2]),
@@ -274,40 +354,65 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     // 2. Eraser drawing
     if (prepInteractive.eraserActive) {
       e.currentTarget.setPointerCapture(e.pointerId);
-      dragModeRef.current = { type: 'eraser' };
-      onPatchPrepInteractive({
-        eraserStrokes: [
-          ...prepInteractive.eraserStrokes,
-          {
-            points: [pt],
-            sizePx: prepInteractive.eraserSizePx,
-            brushType: prepInteractive.eraserBrushType,
-          },
-        ],
-      });
+      const newStroke: PrepInteractiveState['eraserStrokes'][number] = {
+        points: [pt],
+        sizePx: prepInteractive.eraserSizePx,
+        brushType: prepInteractive.eraserBrushType,
+      };
+      const baseStrokes = prepInteractive.eraserStrokes;
+      dragModeRef.current = { type: 'eraser', baseStrokes, activeStroke: newStroke };
+      onPatchPrepInteractive({ eraserStrokes: [...baseStrokes, newStroke] });
       return;
     }
 
     // 3. Recolor brush drawing
     if (prepInteractive.recolorBrushActive) {
       e.currentTarget.setPointerCapture(e.pointerId);
-      dragModeRef.current = { type: 'recolor' };
-      onPatchPrepInteractive({
-        recolorStrokes: [
-          ...prepInteractive.recolorStrokes,
-          {
-            points: [pt],
-            sizePx: prepInteractive.recolorBrushSizePx,
-            color: prepInteractive.recolorBrushColor,
-            mode: prepInteractive.recolorBrushMode,
-          },
-        ],
-      });
+      const newStroke: PrepInteractiveState['recolorStrokes'][number] = {
+        points: [pt],
+        sizePx: prepInteractive.recolorBrushSizePx,
+        color: prepInteractive.recolorBrushColor,
+        mode: prepInteractive.recolorBrushMode,
+      };
+      const baseStrokes = prepInteractive.recolorStrokes;
+      dragModeRef.current = { type: 'recolor', baseStrokes, activeStroke: newStroke };
+      onPatchPrepInteractive({ recolorStrokes: [...baseStrokes, newStroke] });
       return;
     }
 
-    // 4. Stray pixel island toggle on click
+    // 4. Stray pixel island toggle / brush / region selection
     if (prepInteractive.activeTool === 'stray-pixels' && prepInteractive.strayIslands.length > 0) {
+      const sMode = prepInteractive.strayBrushMode;
+      if (sMode === 'square' || sMode === 'circle') {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragModeRef.current = { type: 'stray-box', startX: pt.x, startY: pt.y, shape: sMode };
+        setStraySelectorOverlay({ mode: sMode, rect: { x: pt.x, y: pt.y, w: 0.005, h: 0.005 } });
+        return;
+      }
+      if (sMode === 'custom') {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragModeRef.current = { type: 'stray-lasso', points: [pt] };
+        setStraySelectorOverlay({ mode: 'custom', points: [pt] });
+        return;
+      }
+      if (sMode === 'eraser') {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const toggledIds = new Set<number>();
+        const next = new Set(prepInteractive.strayRemoveIds);
+        for (const isl of prepInteractive.strayIslands) {
+          if (Math.hypot(isl.cx - pt.x, isl.cy - pt.y) <= 0.045) {
+            toggledIds.add(isl.id);
+            if (next.has(isl.id)) next.delete(isl.id);
+            else next.add(isl.id);
+          }
+        }
+        dragModeRef.current = { type: 'stray-eraser', toggledIds };
+        if (toggledIds.size > 0) {
+          onPatchPrepInteractive({ strayRemoveIds: next });
+        }
+        return;
+      }
+
       let bestId: number | null = null;
       let bestDist = 0.045;
       for (const isl of prepInteractive.strayIslands) {
@@ -326,17 +431,42 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       return;
     }
 
-    // 5. Move Element: if region already exists, drag to reposition it
+    // 5. Move Element: drag when selection is ready (for polygon, wait for 3+ vertices & click near/inside polygon)
     if (prepInteractive.activeTool === 'move-element' && prepInteractive.selectionRegion) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      dragModeRef.current = {
-        type: 'move-element',
-        startX: pt.x,
-        startY: pt.y,
-        origDx: prepInteractive.moveOffset.dx,
-        origDy: prepInteractive.moveOffset.dy,
-      };
-      return;
+      const reg = prepInteractive.selectionRegion;
+      let readyToMove = true;
+      if (reg.mode === 'polygon') {
+        const pts = reg.points ?? [];
+        if (pts.length < 3) {
+          readyToMove = false;
+        } else {
+          const dx = prepInteractive.moveOffset.dx;
+          const dy = prepInteractive.moveOffset.dy;
+          let minX = 1;
+          let minY = 1;
+          let maxX = 0;
+          let maxY = 0;
+          for (const p of pts) {
+            minX = Math.min(minX, p.x + dx);
+            minY = Math.min(minY, p.y + dy);
+            maxX = Math.max(maxX, p.x + dx);
+            maxY = Math.max(maxY, p.y + dy);
+          }
+          const pad = 0.03;
+          readyToMove = pt.x >= minX - pad && pt.x <= maxX + pad && pt.y >= minY - pad && pt.y <= maxY + pad;
+        }
+      }
+      if (readyToMove) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragModeRef.current = {
+          type: 'move-element',
+          startX: pt.x,
+          startY: pt.y,
+          origDx: prepInteractive.moveOffset.dx,
+          origDy: prepInteractive.moveOffset.dy,
+        };
+        return;
+      }
     }
 
     // 6. Region selection (Rectangle / Circle / Custom Lasso / Polygon / By Click)
@@ -384,37 +514,66 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const pt = getNormCoords(e, el);
     setHoverNorm(pt);
 
-    // Live Levels RGB hover inspector
+    // Live Levels RGB hover inspector (rAF-throttled)
     if (prepInteractive.activeTool === 'levels') {
       const before = samplePixelRgb(prepBaseCanvas, pt.x, pt.y);
       const after = samplePixelRgb(prepInteractive.previewCanvas ?? prepBaseCanvas, pt.x, pt.y);
-      onPatchPrepInteractive({ levelsHoverRgb: { before, after } });
+      scheduleMovePatch({ levelsHoverRgb: { before, after } });
     }
 
     const drag = dragModeRef.current;
     if (!drag) return;
 
     if (drag.type === 'eraser') {
-      const strokes = prepInteractive.eraserStrokes;
-      if (strokes.length === 0) return;
-      const last = strokes[strokes.length - 1];
-      const updated = [
-        ...strokes.slice(0, -1),
-        { ...last, points: [...last.points, pt] },
-      ];
-      onPatchPrepInteractive({ eraserStrokes: updated });
+      drag.activeStroke.points.push(pt);
+      scheduleMovePatch({
+        eraserStrokes: [
+          ...drag.baseStrokes,
+          { ...drag.activeStroke, points: [...drag.activeStroke.points] },
+        ],
+      });
       return;
     }
 
     if (drag.type === 'recolor') {
-      const strokes = prepInteractive.recolorStrokes;
-      if (strokes.length === 0) return;
-      const last = strokes[strokes.length - 1];
-      const updated = [
-        ...strokes.slice(0, -1),
-        { ...last, points: [...last.points, pt] },
-      ];
-      onPatchPrepInteractive({ recolorStrokes: updated });
+      drag.activeStroke.points.push(pt);
+      scheduleMovePatch({
+        recolorStrokes: [
+          ...drag.baseStrokes,
+          { ...drag.activeStroke, points: [...drag.activeStroke.points] },
+        ],
+      });
+      return;
+    }
+
+    if (drag.type === 'stray-eraser') {
+      let changed = false;
+      const next = new Set(prepInteractive.strayRemoveIds);
+      for (const isl of prepInteractive.strayIslands) {
+        if (drag.toggledIds.has(isl.id)) continue;
+        if (Math.hypot(isl.cx - pt.x, isl.cy - pt.y) <= 0.045) {
+          drag.toggledIds.add(isl.id);
+          if (next.has(isl.id)) next.delete(isl.id);
+          else next.add(isl.id);
+          changed = true;
+        }
+      }
+      if (changed) scheduleMovePatch({ strayRemoveIds: next });
+      return;
+    }
+
+    if (drag.type === 'stray-box') {
+      const x = Math.min(drag.startX, pt.x);
+      const y = Math.min(drag.startY, pt.y);
+      const w = Math.max(0.01, Math.abs(pt.x - drag.startX));
+      const h = Math.max(0.01, Math.abs(pt.y - drag.startY));
+      setStraySelectorOverlay({ mode: drag.shape, rect: { x, y, w, h } });
+      return;
+    }
+
+    if (drag.type === 'stray-lasso') {
+      drag.points.push(pt);
+      setStraySelectorOverlay({ mode: 'custom', points: [...drag.points] });
       return;
     }
 
@@ -423,7 +582,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       const y = Math.min(drag.startY, pt.y);
       const w = Math.max(0.02, Math.abs(pt.x - drag.startX));
       const h = Math.max(0.02, Math.abs(pt.y - drag.startY));
-      onPatchPrepInteractive({
+      scheduleMovePatch({
         selectionRegion: { mode: drag.shape, rect: { x, y, w, h } },
       });
       return;
@@ -431,14 +590,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     if (drag.type === 'select-lasso') {
       drag.points.push(pt);
-      onPatchPrepInteractive({
+      scheduleMovePatch({
         selectionRegion: { mode: 'custom', points: [...drag.points] },
       });
       return;
     }
 
     if (drag.type === 'move-element') {
-      onPatchPrepInteractive({
+      scheduleMovePatch({
         moveOffset: {
           dx: drag.origDx + (pt.x - drag.startX),
           dy: drag.origDy + (pt.y - drag.startY),
@@ -448,8 +607,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
 
     if (drag.type === 'drag-mark') {
-      onPatchPrepInteractive({
-        marks: prepInteractive.marks.map((m) =>
+      scheduleMovePatch({
+        marks: drag.baseMarks.map((m) =>
           m.id === drag.markId ? { ...m, x: pt.x, y: pt.y } : m
         ),
       });
@@ -481,12 +640,50 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         w = Math.max(0.08, Math.min(1 - o.x, o.w + dx));
         h = Math.max(0.08, Math.min(1 - o.y, o.h + dy));
       }
-      onPatchPrepInteractive({ cropRect: { x, y, w, h } });
+      scheduleMovePatch({ cropRect: { x, y, w, h } });
     }
   };
 
   const handleArtPointerUp = () => {
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    const pending = pendingMovePatchRef.current;
+    pendingMovePatchRef.current = null;
+    if (pending) onPatchPrepInteractive(pending);
+
+    const drag = dragModeRef.current;
     dragModeRef.current = null;
+
+    if (drag?.type === 'stray-box' || drag?.type === 'stray-lasso') {
+      const overlay = straySelectorOverlay;
+      setStraySelectorOverlay(null);
+      if (overlay && prepInteractive.strayIslands.length > 0) {
+        const next = new Set(prepInteractive.strayRemoveIds);
+        for (const isl of prepInteractive.strayIslands) {
+          let hit = false;
+          if (overlay.mode === 'square') {
+            const { x, y, w, h } = overlay.rect;
+            hit = isl.cx >= x && isl.cx <= x + w && isl.cy >= y && isl.cy <= y + h;
+          } else if (overlay.mode === 'circle') {
+            const { x, y, w, h } = overlay.rect;
+            const cx = x + w / 2;
+            const cy = y + h / 2;
+            const rx = Math.max(0.005, w / 2);
+            const ry = Math.max(0.005, h / 2);
+            hit = ((isl.cx - cx) / rx) ** 2 + ((isl.cy - cy) / ry) ** 2 <= 1;
+          } else if (overlay.mode === 'custom' && overlay.points.length >= 3) {
+            hit = pointInNormPolygon(isl.cx, isl.cy, overlay.points);
+          }
+          if (hit) {
+            if (next.has(isl.id)) next.delete(isl.id);
+            else next.add(isl.id);
+          }
+        }
+        onPatchPrepInteractive({ strayRemoveIds: next });
+      }
+    }
   };
 
   const handleMacroReticleMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -631,7 +828,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={Boolean(exportingLabel)}
+                      disabled={Boolean(exportingLabel) || !panel.result}
                       data-tooltip={`Export ${panel.title} as a layered 300 DPI PSD`}
                       onClick={() => onExportVariationPsd(panel.key)}
                       className="px-3 py-1.5 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
@@ -641,7 +838,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={Boolean(exportingLabel)}
+                      disabled={Boolean(exportingLabel) || !panel.result}
                       data-tooltip={`Download ${panel.title} as a print-ready 300 DPI PNG`}
                       onClick={() => onExportVariationPng(panel.key)}
                       className="px-3 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-medium text-white inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
@@ -853,14 +1050,6 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
   }
 
-  const baseDisplayCanvas = getSourceForMode(activeResult, surfaceMode);
-  const displayCanvas =
-    prepInteractive.activeTool && prepInteractive.previewCanvas && !prepInteractive.compareOriginal
-      ? prepInteractive.previewCanvas
-      : prepInteractive.activeTool && prepInteractive.compareOriginal && prepBaseCanvas
-      ? prepBaseCanvas
-      : baseDisplayCanvas;
-
   const isLightProofBg =
     surfaceMode === 'transparency' ||
     surfaceMode === 'original' ||
@@ -990,7 +1179,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       </div>
 
       {/* Main Inspection Viewport */}
-      <div className="flex-1 lg:overflow-auto flex items-center justify-center p-3 sm:p-6 relative">
+      <div className="flex-1 overflow-auto flex items-center justify-center p-3 sm:p-6 relative">
         <div
           className={`relative rounded-xl border border-[var(--border-strong)] overflow-hidden transition-colors duration-200 flex items-center justify-center ${
             zoom === 1
@@ -1274,6 +1463,51 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 </svg>
               )}
 
+            {/* OVERLAY 3b: Stray Pixel Region Selector Preview */}
+            {prepInteractive.activeTool === 'stray-pixels' && straySelectorOverlay && (
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full pointer-events-none"
+              >
+                {straySelectorOverlay.mode === 'square' && (
+                  <rect
+                    x={straySelectorOverlay.rect.x * 100}
+                    y={straySelectorOverlay.rect.y * 100}
+                    width={straySelectorOverlay.rect.w * 100}
+                    height={straySelectorOverlay.rect.h * 100}
+                    fill="rgba(56,189,248,0.16)"
+                    stroke="#38BDF8"
+                    strokeWidth="0.6"
+                    strokeDasharray="2 1.2"
+                  />
+                )}
+                {straySelectorOverlay.mode === 'circle' && (
+                  <ellipse
+                    cx={(straySelectorOverlay.rect.x + straySelectorOverlay.rect.w / 2) * 100}
+                    cy={(straySelectorOverlay.rect.y + straySelectorOverlay.rect.h / 2) * 100}
+                    rx={(straySelectorOverlay.rect.w / 2) * 100}
+                    ry={(straySelectorOverlay.rect.h / 2) * 100}
+                    fill="rgba(56,189,248,0.16)"
+                    stroke="#38BDF8"
+                    strokeWidth="0.6"
+                    strokeDasharray="2 1.2"
+                  />
+                )}
+                {straySelectorOverlay.mode === 'custom' && straySelectorOverlay.points.length >= 2 && (
+                  <polygon
+                    points={straySelectorOverlay.points
+                      .map((p) => `${p.x * 100},${p.y * 100}`)
+                      .join(' ')}
+                    fill="rgba(56,189,248,0.16)"
+                    stroke="#38BDF8"
+                    strokeWidth="0.6"
+                    strokeDasharray="2 1.2"
+                  />
+                )}
+              </svg>
+            )}
+
             {/* OVERLAY 4: Draggable Marks (©, ®, ™, ℠, ℗) */}
             {prepInteractive.activeTool === 'add-mark' &&
               prepInteractive.marks.map((mark) => (
@@ -1284,7 +1518,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                     const el = artFrameRef.current;
                     if (el) el.setPointerCapture(e.pointerId);
                     onPatchPrepInteractive({ selectedMarkId: mark.id });
-                    dragModeRef.current = { type: 'drag-mark', markId: mark.id };
+                    dragModeRef.current = {
+                      type: 'drag-mark',
+                      markId: mark.id,
+                      baseMarks: prepInteractive.marks,
+                    };
                   }}
                   className={`absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 cursor-move flex items-center justify-center ${
                     mark.id === prepInteractive.selectedMarkId
@@ -1300,31 +1538,32 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
             {/* OVERLAY 5: Live Brush Ring for Eraser / Recolor */}
             {(prepInteractive.eraserActive || prepInteractive.recolorBrushActive) &&
-              hoverNorm && (
-                <div
-                  className="absolute pointer-events-none border-2 border-[#38BDF8] bg-[#38BDF8]/10 -translate-x-1/2 -translate-y-1/2"
-                  style={{
-                    left: `${hoverNorm.x * 100}%`,
-                    top: `${hoverNorm.y * 100}%`,
-                    width: `${Math.max(
-                      12,
-                      prepInteractive.eraserActive
-                        ? prepInteractive.eraserSizePx
-                        : prepInteractive.recolorBrushSizePx
-                    )}px`,
-                    height: `${Math.max(
-                      12,
-                      prepInteractive.eraserActive
-                        ? prepInteractive.eraserSizePx
-                        : prepInteractive.recolorBrushSizePx
-                    )}px`,
-                    borderRadius:
-                      prepInteractive.eraserActive && prepInteractive.eraserBrushType === 'square'
-                        ? '2px'
-                        : '9999px',
-                  }}
-                />
-              )}
+              hoverNorm &&
+              (() => {
+                const rawSizePx = prepInteractive.eraserActive
+                  ? prepInteractive.eraserSizePx
+                  : prepInteractive.recolorBrushSizePx;
+                const frameEl = artFrameRef.current;
+                const frameMax = frameEl
+                  ? Math.max(frameEl.clientWidth, frameEl.clientHeight)
+                  : 600;
+                const ringPx = Math.max(8, (rawSizePx / 600) * frameMax);
+                return (
+                  <div
+                    className="absolute pointer-events-none border-2 border-[#38BDF8] bg-[#38BDF8]/10 -translate-x-1/2 -translate-y-1/2"
+                    style={{
+                      left: `${hoverNorm.x * 100}%`,
+                      top: `${hoverNorm.y * 100}%`,
+                      width: `${ringPx}px`,
+                      height: `${ringPx}px`,
+                      borderRadius:
+                        prepInteractive.eraserActive && prepInteractive.eraserBrushType === 'square'
+                          ? '2px'
+                          : '9999px',
+                    }}
+                  />
+                );
+              })()}
 
             {/* Floating 4x Halftone Loupe */}
             {loupeEnabled && hoverNorm && displayCanvas && (

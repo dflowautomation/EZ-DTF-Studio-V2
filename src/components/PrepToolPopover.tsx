@@ -79,6 +79,7 @@ import type {
 } from '../dtf/types';
 
 interface PrepToolPopoverProps {
+  activeDesignId: string;
   tool: PrepToolId;
   baseCanvas: HTMLCanvasElement | null;
   rawSourceCanvas: HTMLCanvasElement | null;
@@ -89,7 +90,7 @@ interface PrepToolPopoverProps {
   onCommitCanvas: (
     canvas: HTMLCanvasElement,
     toastLabel: string,
-    extra?: { vectorSvg?: string }
+    extra?: { vectorSvg?: string; targetDesignId?: string }
   ) => void;
   canUndo: boolean;
   canRedo: boolean;
@@ -97,6 +98,57 @@ interface PrepToolPopoverProps {
   onRedo: () => void;
   onNotify: (msg: string) => void;
   lastPickedColor: { hex: string; rgb: [number, number, number]; seed: { x: number; y: number } } | null;
+}
+
+async function safeReadJsonResponse<T = Record<string, unknown>>(resp: Response): Promise<T> {
+  const contentType = resp.headers.get('content-type') || '';
+  const text = await resp.text();
+  if (contentType.includes('application/json')) {
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new Error(`Invalid JSON response from server (HTTP ${resp.status}).`);
+    }
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(
+      resp.ok
+        ? 'Unexpected non-JSON response from server.'
+        : `Server error (HTTP ${resp.status}).`
+    );
+  }
+}
+
+async function downscaleFileToDataUrl(file: File, maxDim = 1536): Promise<string> {
+  const rawUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error(`Could not decode reference image "${file.name}".`));
+      el.src = rawUrl;
+    });
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (w <= 0 || h <= 0) throw new Error(`Invalid image dimensions in "${file.name}".`);
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    const dw = Math.max(1, Math.round(w * scale));
+    const dh = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = dw;
+    canvas.height = dh;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable.');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, dw, dh);
+    const usePng = file.type === 'image/png' || file.type === 'image/webp';
+    return usePng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.9);
+  } finally {
+    URL.revokeObjectURL(rawUrl);
+  }
 }
 
 const SELECTION_OPTIONS: Array<{
@@ -138,6 +190,7 @@ const TOOL_TITLES: Record<PrepToolId, string> = {
 };
 
 export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
+  activeDesignId,
   tool,
   baseCanvas,
   rawSourceCanvas,
@@ -156,6 +209,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   // Common async AI busy state
   const [aiBusyLabel, setAiBusyLabel] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   // 1. AI Upscale state
   const [upscaleMode, setUpscaleMode] = useState<'photo' | 'graphic' | 'transparent' | 'wonder3'>('graphic');
@@ -210,7 +264,20 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   const [inWhite, setInWhite] = useState<number>(255);
   const [outBlack, setOutBlack] = useState<number>(0);
   const [outWhite, setOutWhite] = useState<number>(255);
+  const [inBlackDraft, setInBlackDraft] = useState<string>('0');
+  const [inGammaDraft, setInGammaDraft] = useState<string>('1');
+  const [inWhiteDraft, setInWhiteDraft] = useState<string>('255');
   const histCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    setInBlackDraft(String(inBlack));
+  }, [inBlack]);
+  useEffect(() => {
+    setInGammaDraft(String(inGamma));
+  }, [inGamma]);
+  useEffect(() => {
+    setInWhiteDraft(String(inWhite));
+  }, [inWhite]);
 
   // 11. Stray Pixel Finder state
   const [strayLines, setStrayLines] = useState<boolean>(false);
@@ -242,11 +309,16 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   // Pick working canvas: for bg-remove on unedited JPG, prefer rawSourceCanvas so user can actually remove its background
   const workingCanvas = tool === 'bg-remove' ? rawSourceCanvas ?? baseCanvas : baseCanvas;
 
-  // Reset tool-specific interactive flags whenever tool changes
+  // Reset tool-specific interactive flags and abort in-flight AI requests on tool/design switch
   useEffect(() => {
+    aiAbortRef.current?.abort();
+    aiAbortRef.current = null;
     setAiError(null);
     setAiBusyLabel(null);
     setBgSubMode('menu');
+    setLastVectorSvg(null);
+    setSelectedEffect(null);
+    setRecolorTab('anything');
     onPatchInteractive({
       previewCanvas: null,
       compareOriginal: false,
@@ -260,13 +332,21 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       recolorStrokes: [],
       strayIslands: [],
       strayRemoveIds: new Set<number>(),
+      strayBrushMode: 'toggle',
       marks: [],
       selectedMarkId: null,
       moveElementActive: tool === 'move-element',
       moveOffset: { dx: 0, dy: 0 },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tool]);
+  }, [tool, activeDesignId]);
+
+  useEffect(() => {
+    return () => {
+      aiAbortRef.current?.abort();
+      aiAbortRef.current = null;
+    };
+  }, []);
 
   // Sync picked color from canvas click into active tool
   useEffect(() => {
@@ -321,37 +401,44 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     ctx.fillRect(inWhite, 0, 1.5, 84);
   }, [tool, workingCanvas, inBlack, inWhite]);
 
-  // Generate real mini thumbnails for all 17 Effects when Effects tool opens
+  // Generate real mini thumbnails for all 17 Effects when Effects tool opens (debounced for color picker drags)
   useEffect(() => {
     if (tool !== 'effects' || !workingCanvas) return;
     let cancelled = false;
+    let rafId = 0;
 
-    const scale = Math.min(1, 112 / Math.max(workingCanvas.width, workingCanvas.height));
-    const tw = Math.max(24, Math.round(workingCanvas.width * scale));
-    const th = Math.max(24, Math.round(workingCanvas.height * scale));
-    const mini = document.createElement('canvas');
-    mini.width = tw;
-    mini.height = th;
-    mini.getContext('2d')!.drawImage(workingCanvas, 0, 0, tw, th);
-
-    const nextThumbs: Record<string, string> = {};
-    let idx = 0;
-    const runBatch = () => {
+    const timer = window.setTimeout(() => {
       if (cancelled) return;
-      const end = Math.min(VISUAL_EFFECT_LIST.length, idx + 4);
-      for (; idx < end; idx++) {
-        const eff = VISUAL_EFFECT_LIST[idx];
-        const rendered = applyVisualEffect(mini, eff.id, 65, effectAccentHex);
-        nextThumbs[eff.id] = rendered.toDataURL('image/png');
-      }
-      setEffectThumbs({ ...nextThumbs });
-      if (idx < VISUAL_EFFECT_LIST.length) {
-        window.requestAnimationFrame(runBatch);
-      }
-    };
-    window.requestAnimationFrame(runBatch);
+      const scale = Math.min(1, 112 / Math.max(workingCanvas.width, workingCanvas.height));
+      const tw = Math.max(24, Math.round(workingCanvas.width * scale));
+      const th = Math.max(24, Math.round(workingCanvas.height * scale));
+      const mini = document.createElement('canvas');
+      mini.width = tw;
+      mini.height = th;
+      mini.getContext('2d')!.drawImage(workingCanvas, 0, 0, tw, th);
+
+      const nextThumbs: Record<string, string> = {};
+      let idx = 0;
+      const runBatch = () => {
+        if (cancelled) return;
+        const end = Math.min(VISUAL_EFFECT_LIST.length, idx + 4);
+        for (; idx < end; idx++) {
+          const eff = VISUAL_EFFECT_LIST[idx];
+          const rendered = applyVisualEffect(mini, eff.id, 65, effectAccentHex);
+          nextThumbs[eff.id] = rendered.toDataURL('image/png');
+        }
+        setEffectThumbs({ ...nextThumbs });
+        if (idx < VISUAL_EFFECT_LIST.length) {
+          rafId = window.requestAnimationFrame(runBatch);
+        }
+      };
+      rafId = window.requestAnimationFrame(runBatch);
+    }, 150);
+
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
+      if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, [tool, workingCanvas, effectAccentHex]);
 
@@ -474,6 +561,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     }
 
     if (tool === 'add-mark') {
+      if (interactive.marks.length === 0) {
+        onPatchInteractive({ previewCanvas: null });
+        return;
+      }
       const res = applyMarksToCanvas(workingCanvas, interactive.marks);
       onPatchInteractive({ previewCanvas: res });
       return;
@@ -574,6 +665,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   // --- AI API CALLERS ---
   const handleRunAiUpscale = async () => {
     if (!workingCanvas) return;
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    const targetDesignId = activeDesignId;
     setAiError(null);
     setAiBusyLabel('Upscaling artwork with Gemini AI...');
     try {
@@ -588,23 +683,33 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       const resp = await fetch('/api/ai/upscale', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           imageDataUrl,
           mode: upscaleMode,
           backgroundHex: bgHex,
         }),
       });
-      const json = await resp.json();
+      const json = await safeReadJsonResponse<{ imageDataUrl?: string; error?: string }>(resp);
       if (!resp.ok || !json.imageDataUrl) {
         throw new Error(json.error || 'AI Upscale failed');
       }
       const upscaled = await loadExactCanvas(json.imageDataUrl);
-      onCommitCanvas(upscaled, `AI Upscaled (${upscaleMode}) to ${upscaled.width}×${upscaled.height} px`);
+      if (controller.signal.aborted) return;
+      onCommitCanvas(
+        upscaled,
+        `AI Upscaled (${upscaleMode}) to ${upscaled.width}×${upscaled.height} px`,
+        { targetDesignId }
+      );
       onClose();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setAiError(err instanceof Error ? err.message : 'AI Upscale failed');
     } finally {
-      setAiBusyLabel(null);
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+        setAiBusyLabel(null);
+      }
     }
   };
 
@@ -614,6 +719,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       setAiError('Describe what you want to change first.');
       return;
     }
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    const targetDesignId = activeDesignId;
     setAiError(null);
     setAiBusyLabel(`Applying AI Edit (${aiEditResolution})...`);
     try {
@@ -643,6 +752,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       const resp = await fetch('/api/ai/edit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           imageDataUrl,
           maskDataUrl,
@@ -652,22 +762,31 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
           transparentBg: aiEditBg === 'transparent',
         }),
       });
-      const json = await resp.json();
+      const json = await safeReadJsonResponse<{ imageDataUrl?: string; error?: string }>(resp);
       if (!resp.ok || !json.imageDataUrl) {
         throw new Error(json.error || 'AI Image Edit failed');
       }
       const edited = await loadExactCanvas(json.imageDataUrl);
-      onCommitCanvas(edited, `Applied AI Image Edit (${aiEditResolution})`);
+      if (controller.signal.aborted) return;
+      onCommitCanvas(edited, `Applied AI Image Edit (${aiEditResolution})`, { targetDesignId });
       onClose();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setAiError(err instanceof Error ? err.message : 'AI Image Edit failed');
     } finally {
-      setAiBusyLabel(null);
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+        setAiBusyLabel(null);
+      }
     }
   };
 
   const handleRunAiVector = async () => {
     if (!workingCanvas) return;
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    const targetDesignId = activeDesignId;
     setAiError(null);
     setAiBusyLabel('Vectorizing artwork into layered SVG...');
     try {
@@ -675,24 +794,27 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       const resp = await fetch('/api/ai/vector', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           imageDataUrl,
           vectorizerMode: vectorMode,
         }),
       });
-      const json = await resp.json();
+      const json = await safeReadJsonResponse<{
+        imageDataUrl?: string | null;
+        svgCode?: string | null;
+        error?: string;
+      }>(resp);
       if (!resp.ok || (!json.imageDataUrl && !json.svgCode)) {
         throw new Error(json.error || 'AI Vectorization failed');
       }
-      if (json.svgCode) {
-        setLastVectorSvg(json.svgCode);
-      }
+      if (controller.signal.aborted) return;
 
       // Load raster preview (or rasterize SVG safely via Blob img URL)
       let resultCanvas: HTMLCanvasElement;
       if (json.imageDataUrl) {
         resultCanvas = await loadExactCanvas(json.imageDataUrl);
-      } else {
+      } else if (json.svgCode) {
         const svgBlob = new Blob([json.svgCode], { type: 'image/svg+xml' });
         const svgUrl = URL.createObjectURL(svgBlob);
         try {
@@ -700,32 +822,71 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
         } finally {
           URL.revokeObjectURL(svgUrl);
         }
+      } else {
+        throw new Error('AI Vectorization returned empty output.');
       }
+      if (controller.signal.aborted) return;
 
-      // If user selected a sub-region & replace behind is off, blend inside selection
-      if (
+      const isPartialComposite =
         interactive.selectionMode !== 'entire' &&
-        interactive.selectionRegion &&
-        !vectorReplaceBehind
-      ) {
+        Boolean(interactive.selectionRegion) &&
+        !vectorReplaceBehind;
+
+      if (isPartialComposite && interactive.selectionRegion) {
+        const mask = buildSelectionMask(
+          workingCanvas,
+          interactive.selectionMode,
+          interactive.selectionRegion
+        );
+        const mw = workingCanvas.width;
+        const mh = workingCanvas.height;
+        const maskedOverlay = document.createElement('canvas');
+        maskedOverlay.width = mw;
+        maskedOverlay.height = mh;
+        const octx = maskedOverlay.getContext('2d')!;
+        octx.drawImage(resultCanvas, 0, 0, mw, mh);
+        const oImg = octx.getImageData(0, 0, mw, mh);
+        for (let i = 0; i < mw * mh; i++) {
+          if (mask[i] === 0) oImg.data[i * 4 + 3] = 0;
+        }
+        octx.putImageData(oImg, 0, 0);
+
         const merged = cloneCanvas(workingCanvas);
         const mctx = merged.getContext('2d')!;
-        mctx.drawImage(resultCanvas, 0, 0, merged.width, merged.height);
+        mctx.drawImage(maskedOverlay, 0, 0);
         resultCanvas = merged;
+        setLastVectorSvg(null);
+      } else if (json.svgCode) {
+        setLastVectorSvg(json.svgCode);
       }
 
-      onCommitCanvas(resultCanvas, 'Vectorized artwork (SVG ready to download)', {
-        vectorSvg: json.svgCode || undefined,
-      });
+      onCommitCanvas(
+        resultCanvas,
+        isPartialComposite
+          ? 'Vectorized selected region onto artwork'
+          : 'Vectorized artwork (SVG ready to download)',
+        {
+          vectorSvg: isPartialComposite ? undefined : json.svgCode || undefined,
+          targetDesignId,
+        }
+      );
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setAiError(err instanceof Error ? err.message : 'AI Vectorization failed');
     } finally {
-      setAiBusyLabel(null);
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+        setAiBusyLabel(null);
+      }
     }
   };
 
   const handleRunAiRemoveBg = async () => {
     if (!workingCanvas) return;
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    const targetDesignId = activeDesignId;
     setAiError(null);
     setAiBusyLabel('Removing background with Gemini AI...');
     try {
@@ -733,36 +894,40 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       const resp = await fetch('/api/ai/remove-bg', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({ imageDataUrl }),
       });
-      const json = await resp.json();
+      const json = await safeReadJsonResponse<{ imageDataUrl?: string; error?: string }>(resp);
       if (!resp.ok || !json.imageDataUrl) {
         throw new Error(json.error || 'AI Background Remove failed');
       }
       const cutout = await loadExactCanvas(json.imageDataUrl);
-      onCommitCanvas(cutout, 'AI Background Removed (transparent PNG)');
+      if (controller.signal.aborted) return;
+      onCommitCanvas(cutout, 'AI Background Removed (transparent PNG)', { targetDesignId });
       onClose();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setAiError(err instanceof Error ? err.message : 'AI Background Remove failed');
     } finally {
-      setAiBusyLabel(null);
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+        setAiBusyLabel(null);
+      }
     }
   };
 
-  const handleAddRefFiles = (files: FileList | null) => {
+  const handleAddRefFiles = async (files: FileList | null) => {
     if (!files) return;
     const remaining = Math.max(0, 4 - aiEditRefs.length);
-    Array.from(files)
-      .slice(0, remaining)
-      .forEach((file) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === 'string') {
-            setAiEditRefs((prev) => (prev.length < 4 ? [...prev, reader.result as string] : prev));
-          }
-        };
-        reader.readAsDataURL(file);
-      });
+    const chosen = Array.from(files).slice(0, remaining);
+    for (const file of chosen) {
+      try {
+        const dataUrl = await downscaleFileToDataUrl(file, 1536);
+        setAiEditRefs((prev) => (prev.length < 4 ? [...prev, dataUrl] : prev));
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : `Could not load "${file.name}".`);
+      }
+    }
   };
 
   const handleAddMark = (symbol: MarkSymbol) => {
@@ -802,7 +967,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               onClick={() =>
                 onPatchInteractive({
                   selectionMode: opt.id,
-                  selectionRegion: opt.id === 'entire' ? null : interactive.selectionRegion,
+                  selectionRegion:
+                    opt.id === 'entire' || opt.id !== interactive.selectionMode
+                      ? null
+                      : interactive.selectionRegion,
                 })
               }
               className={`px-2 py-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
@@ -908,7 +1076,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       {/* Scrollable Body */}
       <div className="p-3.5 overflow-y-auto space-y-3 text-xs">
         {aiError && (
-          <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-300 text-[11px] leading-snug">
+          <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-600 dark:text-red-300 text-[11px] leading-snug">
             {aiError}
           </div>
         )}
@@ -1027,7 +1195,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               </div>
               {renderSelectionGrid()}
               {interactive.selectionMode !== 'entire' && (
-                <p className="text-[10.5px] text-sky-400">
+                <p className="text-[10.5px] text-sky-600 dark:text-sky-400">
                   Draw or click directly on the Studio artwork to define the masked edit region.
                 </p>
               )}
@@ -1043,6 +1211,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <textarea
                 id="ai-edit-prompt"
                 rows={3}
+                maxLength={2000}
                 value={aiEditPrompt}
                 onChange={(e) => setAiEditPrompt(e.target.value)}
                 placeholder="Describe the edit (e.g. change blue accents to gold foil, fix text lettering, add vintage distress)..."
@@ -1375,6 +1544,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   </div>
                   <input
                     type="range"
+                    aria-label="Color tolerance"
                     min={4}
                     max={95}
                     value={bgTolerance}
@@ -1402,6 +1572,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Edge tolerance"
                   min={5}
                   max={90}
                   value={bgTolerance}
@@ -1419,6 +1590,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Outer choke pixels"
                   min={1}
                   max={6}
                   value={bgChokePx}
@@ -1522,6 +1694,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Eraser size"
                   min={4}
                   max={120}
                   value={interactive.eraserSizePx}
@@ -1578,7 +1751,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     onCommitCanvas(cropped, `Auto-cropped to ${cropped.width}×${cropped.height} px`);
                     onClose();
                   }}
-                  className="py-2.5 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="py-2.5 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
                 >
                   <Crop className="w-3.5 h-3.5" />
                   <span>Auto Crop</span>
@@ -1609,6 +1782,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Auto crop tolerance"
                   min={0}
                   max={80}
                   value={autoCropTol}
@@ -1652,7 +1826,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     onCommitCanvas(cropped, `Cropped to ${cropped.width}×${cropped.height} px`);
                     onClose();
                   }}
-                  className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+                  className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
                 >
                   Apply Crop
                 </button>
@@ -1693,6 +1867,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Brighten amount"
                   min={0}
                   max={100}
                   value={brightenAmount}
@@ -1721,7 +1896,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   onCommitCanvas(res, `Brightened design (+${brightenAmount})`);
                   onClose();
                 }}
-                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
               >
                 Apply
               </button>
@@ -1858,6 +2033,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Saturation percentage"
                   min={0}
                   max={200}
                   disabled={blackAndWhite}
@@ -1873,6 +2049,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Contrast adjustment"
                   min={-100}
                   max={100}
                   value={contrastVal}
@@ -1920,7 +2097,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   onCommitCanvas(res, 'Applied Saturation / Contrast');
                   onClose();
                 }}
-                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
               >
                 Apply
               </button>
@@ -2034,13 +2211,14 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   </div>
                   <input
                     type="range"
+                    aria-label="Recolor click tolerance"
                     min={4}
                     max={95}
                     value={recolorTolerance}
                     onChange={(e) => setRecolorTolerance(Number(e.target.value))}
                     className="w-full accent-[#0EA5E9]"
                   />
-                  <p className="text-[10.5px] text-sky-400 mt-1.5">
+                  <p className="text-[10.5px] text-sky-600 dark:text-sky-400 mt-1.5">
                     Click any colored area on the artwork to recolor it to {recolorColor}.
                   </p>
                 </div>
@@ -2052,6 +2230,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   </div>
                   <input
                     type="range"
+                    aria-label="Recolor brush size"
                     min={4}
                     max={120}
                     value={interactive.recolorBrushSizePx}
@@ -2111,6 +2290,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   <span className="w-16 text-[10.5px] text-[var(--text-muted)]">Shadows</span>
                   <input
                     type="range"
+                    aria-label="Input shadow level"
                     min={0}
                     max={Math.max(0, inWhite - 2)}
                     value={inBlack}
@@ -2119,10 +2299,22 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   />
                   <input
                     type="number"
+                    aria-label="Input shadow value"
                     min={0}
                     max={253}
-                    value={inBlack}
-                    onChange={(e) => setInBlack(Math.max(0, Math.min(inWhite - 2, Number(e.target.value) || 0)))}
+                    value={inBlackDraft}
+                    onChange={(e) => setInBlackDraft(e.target.value)}
+                    onBlur={() => {
+                      const n = Number(inBlackDraft);
+                      const clamped = Number.isFinite(n)
+                        ? Math.max(0, Math.min(inWhite - 2, Math.round(n)))
+                        : inBlack;
+                      setInBlack(clamped);
+                      setInBlackDraft(String(clamped));
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                    }}
                     className="w-14 bg-[var(--bg-app)] border border-[var(--border-subtle)] rounded px-1.5 py-0.5 text-center font-mono-tabular text-[11px]"
                   />
                 </div>
@@ -2130,6 +2322,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   <span className="w-16 text-[10.5px] text-[var(--text-muted)]">Midtones</span>
                   <input
                     type="range"
+                    aria-label="Midtone gamma"
                     min={0.1}
                     max={3.5}
                     step={0.05}
@@ -2139,11 +2332,23 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   />
                   <input
                     type="number"
+                    aria-label="Midtone gamma value"
                     min={0.1}
                     max={9.99}
                     step={0.05}
-                    value={inGamma}
-                    onChange={(e) => setInGamma(Math.max(0.1, Math.min(9.99, Number(e.target.value) || 1)))}
+                    value={inGammaDraft}
+                    onChange={(e) => setInGammaDraft(e.target.value)}
+                    onBlur={() => {
+                      const n = Number(inGammaDraft);
+                      const clamped = Number.isFinite(n)
+                        ? Math.max(0.1, Math.min(9.99, Number(n.toFixed(2))))
+                        : inGamma;
+                      setInGamma(clamped);
+                      setInGammaDraft(String(clamped));
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                    }}
                     className="w-14 bg-[var(--bg-app)] border border-[var(--border-subtle)] rounded px-1.5 py-0.5 text-center font-mono-tabular text-[11px]"
                   />
                 </div>
@@ -2151,6 +2356,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   <span className="w-16 text-[10.5px] text-[var(--text-muted)]">Highlights</span>
                   <input
                     type="range"
+                    aria-label="Input highlight level"
                     min={Math.min(255, inBlack + 2)}
                     max={255}
                     value={inWhite}
@@ -2159,10 +2365,22 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   />
                   <input
                     type="number"
+                    aria-label="Input highlight value"
                     min={2}
                     max={255}
-                    value={inWhite}
-                    onChange={(e) => setInWhite(Math.max(inBlack + 2, Math.min(255, Number(e.target.value) || 255)))}
+                    value={inWhiteDraft}
+                    onChange={(e) => setInWhiteDraft(e.target.value)}
+                    onBlur={() => {
+                      const n = Number(inWhiteDraft);
+                      const clamped = Number.isFinite(n)
+                        ? Math.max(inBlack + 2, Math.min(255, Math.round(n)))
+                        : inWhite;
+                      setInWhite(clamped);
+                      setInWhiteDraft(String(clamped));
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                    }}
                     className="w-14 bg-[var(--bg-app)] border border-[var(--border-subtle)] rounded px-1.5 py-0.5 text-center font-mono-tabular text-[11px]"
                   />
                 </div>
@@ -2178,6 +2396,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   </label>
                   <input
                     type="range"
+                    aria-label="Output shadow level"
                     min={0}
                     max={254}
                     value={outBlack}
@@ -2191,6 +2410,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   </label>
                   <input
                     type="range"
+                    aria-label="Output highlight level"
                     min={1}
                     max={255}
                     value={outWhite}
@@ -2314,7 +2534,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     onClose();
                   }
                 }}
-                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
               >
                 Apply
               </button>
@@ -2342,6 +2562,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Maximum stray island pixels"
                   min={1}
                   max={200}
                   value={strayMaxPx}
@@ -2358,6 +2579,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Minimum distance from main artwork"
                   min={0}
                   max={80}
                   value={strayMinDist}
@@ -2468,6 +2690,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               </div>
               <input
                 type="range"
+                aria-label="Defringe tolerance"
                 min={0}
                 max={200}
                 value={defringeTol}
@@ -2498,7 +2721,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     onClose();
                   }
                 }}
-                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
               >
                 Apply
               </button>
@@ -2544,7 +2767,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     onClick={() => {
                       if (workingCanvas) setCleanupColors(extractDominantColors(workingCanvas, 8));
                     }}
-                    className="text-[11px] text-sky-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    className="text-[11px] text-sky-600 dark:text-sky-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>Find again</span>
@@ -2579,6 +2802,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Edge smoothness"
                   min={1}
                   max={12}
                   value={cleanupSmooth}
@@ -2593,6 +2817,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Maximum speck size to remove"
                   min={0}
                   max={1500}
                   step={5}
@@ -2636,7 +2861,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   onCommitCanvas(res, 'Applied Cleanup Edges');
                   onClose();
                 }}
-                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
               >
                 Apply
               </button>
@@ -2662,6 +2887,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Smoothing strength"
                   min={1}
                   max={12}
                   value={smoothStrength}
@@ -2690,7 +2916,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     onClose();
                   }
                 }}
-                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
               >
                 Apply
               </button>
@@ -2745,6 +2971,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   </div>
                   <input
                     type="range"
+                    aria-label="Effect intensity"
                     min={15}
                     max={100}
                     value={effectIntensity}
@@ -2846,6 +3073,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   </span>
                   <input
                     type="range"
+                    aria-label="Mark size percentage"
                     min={3}
                     max={22}
                     value={selectedMark?.sizePct ?? markSizePct}
@@ -2940,6 +3168,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                           onClick={() =>
                             onPatchInteractive({
                               marks: interactive.marks.filter((item) => item.id !== m.id),
+                              selectedMarkId:
+                                interactive.selectedMarkId === m.id ? null : interactive.selectedMarkId,
                             })
                           }
                           className="p-1 text-[var(--text-muted)] hover:text-red-400 cursor-pointer"

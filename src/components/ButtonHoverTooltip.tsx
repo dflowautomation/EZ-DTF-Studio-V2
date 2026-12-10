@@ -107,8 +107,48 @@ export const ButtonHoverTooltip: React.FC = () => {
       dismiss();
     };
 
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      const btn = target?.closest('button') as HTMLButtonElement | null;
+      if (!btn || btn === activeButtonRef.current) return;
+      clearPending();
+      setTooltip(null);
+      setCoords(null);
+      activeButtonRef.current = btn;
+      const text = getButtonDescription(btn);
+      if (!text) return;
+      timerRef.current = window.setTimeout(() => {
+        if (activeButtonRef.current !== btn || !btn.isConnected) return;
+        const rect = btn.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return;
+        const latestText = getButtonDescription(btn);
+        if (!latestText) return;
+        setTooltip({
+          text: latestText,
+          anchorRect: {
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+            width: rect.width,
+            height: rect.height,
+          },
+        });
+      }, HOVER_DELAY_MS);
+    };
+
+    const handleFocusOut = (e: FocusEvent) => {
+      if (!activeButtonRef.current) return;
+      const related = e.relatedTarget as HTMLElement | null;
+      const nextBtn = related?.closest('button') as HTMLButtonElement | null;
+      if (nextBtn === activeButtonRef.current) return;
+      dismiss();
+    };
+
     document.addEventListener('pointerover', handlePointerOver, true);
     document.addEventListener('pointerout', handlePointerOut, true);
+    document.addEventListener('focusin', handleFocusIn, true);
+    document.addEventListener('focusout', handleFocusOut, true);
     document.addEventListener('pointerdown', dismiss, true);
     document.addEventListener('keydown', dismiss, true);
     document.addEventListener('scroll', dismiss, true);
@@ -119,6 +159,8 @@ export const ButtonHoverTooltip: React.FC = () => {
       clearPending();
       document.removeEventListener('pointerover', handlePointerOver, true);
       document.removeEventListener('pointerout', handlePointerOut, true);
+      document.removeEventListener('focusin', handleFocusIn, true);
+      document.removeEventListener('focusout', handleFocusOut, true);
       document.removeEventListener('pointerdown', dismiss, true);
       document.removeEventListener('keydown', dismiss, true);
       document.removeEventListener('scroll', dismiss, true);

@@ -10,6 +10,29 @@ import type {
   LayerOverride,
 } from './types';
 
+function sanitizePathSegment(value: string, fallback = 'export'): string {
+  const cleaned = value
+    .replace(/[/\\]+/g, '_')
+    .replace(/\.\.+/g, '_')
+    .replace(/[\x00-\x1f<>:"|?*]/g, '_')
+    .replace(/[^a-z0-9._-]/gi, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+}
+
+function releaseDtfResult(result: DtfRenderResult): void {
+  result.compositeCanvas.width = 0;
+  result.compositeCanvas.height = 0;
+  result.underbaseCanvas.width = 0;
+  result.underbaseCanvas.height = 0;
+  result.croppedOriginalCanvas.width = 0;
+  result.croppedOriginalCanvas.height = 0;
+  for (const layer of result.layers) {
+    layer.canvas.width = 0;
+    layer.canvas.height = 0;
+  }
+}
+
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -18,7 +41,7 @@ function triggerDownload(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 function variationSlug(variation: GarmentVariation): string {
@@ -93,7 +116,7 @@ function buildSpecSheetText(params: {
     `Artwork Title       : ${design.name}`,
     `Physical Print Size : ${widthInches.toFixed(2)}" W x ${heightInches.toFixed(2)}" H`,
     `Pixel Dimensions    : ${exportWidthPx} x ${exportHeightPx} px`,
-    `Resolution Metadata : ${dpi} DPI (Embedded PNG pHYs 11811 px/m & PSD 300 PPI)`,
+    `Resolution Metadata : ${dpi} DPI (Embedded PNG pHYs ${Math.round(dpi / 0.0254)} px/m & PSD ${dpi} PPI)`,
     `Transparency        : 100% Alpha Preserved (Background Knocked Out)`,
     `Hard DTF Alpha      : ${settings.hardAlphaDTF ? 'Enabled (Zero semi-transparent adhesive halos)' : 'Soft anti-aliased'}`,
     '',
@@ -169,13 +192,19 @@ export async function exportCompositePng300Dpi(params: {
     widthInches: params.widthInches,
     dpi: 300,
     layerOverrides: params.layerOverrides,
+    skipUnderbase: true,
   });
 
-  params.onProgress?.('Embedding 300 DPI PNG metadata...');
-  const blob = await canvasToPngBlobAtDpi(result.compositeCanvas, 300);
-  const wLabel = params.widthInches.toFixed(1).replace('.', 'p');
-  const filename = `${params.design.fileSlug}_${variationSlug(params.variation)}_${wLabel}in_300DPI.png`;
-  triggerDownload(blob, filename);
+  try {
+    params.onProgress?.('Embedding 300 DPI PNG metadata...');
+    const blob = await canvasToPngBlobAtDpi(result.compositeCanvas, 300);
+    const wLabel = params.widthInches.toFixed(1).replace('.', 'p');
+    const safeSlug = sanitizePathSegment(params.design.fileSlug, 'design');
+    const filename = `${safeSlug}_${variationSlug(params.variation)}_${wLabel}in_300DPI.png`;
+    triggerDownload(blob, filename);
+  } finally {
+    releaseDtfResult(result);
+  }
 }
 
 export async function exportLayeredPsd300Dpi(params: {
@@ -194,13 +223,19 @@ export async function exportLayeredPsd300Dpi(params: {
     widthInches: params.widthInches,
     dpi: 300,
     layerOverrides: params.layerOverrides,
+    skipUnderbase: true,
   });
 
-  params.onProgress?.('Packaging multi-layer 300 DPI PSD...');
-  const blob = buildPsdBlob(result, 300);
-  const wLabel = params.widthInches.toFixed(1).replace('.', 'p');
-  const filename = `${params.design.fileSlug}_${variationSlug(params.variation)}_${wLabel}in_300DPI_Layered.psd`;
-  triggerDownload(blob, filename);
+  try {
+    params.onProgress?.('Packaging multi-layer 300 DPI PSD...');
+    const blob = buildPsdBlob(result, 300);
+    const wLabel = params.widthInches.toFixed(1).replace('.', 'p');
+    const safeSlug = sanitizePathSegment(params.design.fileSlug, 'design');
+    const filename = `${safeSlug}_${variationSlug(params.variation)}_${wLabel}in_300DPI_Layered.psd`;
+    triggerDownload(blob, filename);
+  } finally {
+    releaseDtfResult(result);
+  }
 }
 
 export async function exportSingleLayerPng300Dpi(params: {
@@ -220,16 +255,24 @@ export async function exportSingleLayerPng300Dpi(params: {
     widthInches: params.widthInches,
     dpi: 300,
     layerOverrides: params.layerOverrides,
+    skipUnderbase: true,
   });
 
-  const target = result.layers.find((l) => l.id === params.layerId);
-  if (!target) return;
+  try {
+    const target = result.layers.find((l) => l.id === params.layerId);
+    if (!target) {
+      throw new Error(`Layer "${params.layerId}" was not found in rendered transfer.`);
+    }
 
-  params.onProgress?.('Encoding 300 DPI transparent layer PNG...');
-  const blob = await canvasToPngBlobAtDpi(target.canvas, 300);
-  const safeLayerSlug = target.id.replace(/[^a-z0-9-_]/gi, '_');
-  const filename = `${params.design.fileSlug}_${variationSlug(params.variation)}_Layer_${safeLayerSlug}_300DPI.png`;
-  triggerDownload(blob, filename);
+    params.onProgress?.('Encoding 300 DPI transparent layer PNG...');
+    const blob = await canvasToPngBlobAtDpi(target.canvas, 300);
+    const safeSlug = sanitizePathSegment(params.design.fileSlug, 'design');
+    const safeLayerSlug = sanitizePathSegment(target.id, 'layer');
+    const filename = `${safeSlug}_${variationSlug(params.variation)}_Layer_${safeLayerSlug}_300DPI.png`;
+    triggerDownload(blob, filename);
+  } finally {
+    releaseDtfResult(result);
+  }
 }
 
 /**
@@ -246,7 +289,8 @@ export async function exportDesignBundleZip(params: {
   onProgress?: (label: string) => void;
 }): Promise<void> {
   const zip = new JSZip();
-  const root = zip.folder(`${params.design.fileSlug}_DTF_300DPI`)!;
+  const safeSlug = sanitizePathSegment(params.design.fileSlug, 'design');
+  const root = zip.folder(`${safeSlug}_DTF_300DPI`)!;
 
   params.onProgress?.('Rendering White Shirt variation at 300 DPI...');
   const whiteResult = await renderDtfTransfer({
@@ -256,22 +300,27 @@ export async function exportDesignBundleZip(params: {
     widthInches: params.widthInches,
     dpi: 300,
     layerOverrides: params.whiteOverrides,
+    skipUnderbase: true,
   });
 
-  params.onProgress?.('Encoding White Shirt PNG, PSD & transparent layers...');
-  const whitePng = await canvasToPngBlobAtDpi(whiteResult.compositeCanvas, 300);
-  const whitePsd = buildPsdBlob(whiteResult, 300);
-  root.file(`${params.design.fileSlug}_WhiteShirt_300DPI.png`, whitePng);
-  root.file(`${params.design.fileSlug}_WhiteShirt_300DPI_Layered.psd`, whitePsd);
+  try {
+    params.onProgress?.('Encoding White Shirt PNG, PSD & transparent layers...');
+    const whitePng = await canvasToPngBlobAtDpi(whiteResult.compositeCanvas, 300);
+    const whitePsd = buildPsdBlob(whiteResult, 300);
+    root.file(`${safeSlug}_WhiteShirt_300DPI.png`, whitePng);
+    root.file(`${safeSlug}_WhiteShirt_300DPI_Layered.psd`, whitePsd);
 
-  const whiteLayersFolder = root.folder('WhiteShirt_Layers_300DPI')!;
-  for (let i = 0; i < whiteResult.layers.length; i++) {
-    const layer = whiteResult.layers[i];
-    const layerBlob = await canvasToPngBlobAtDpi(layer.canvas, 300);
-    whiteLayersFolder.file(
-      `${String(i + 1).padStart(2, '0')}_${layer.id}_300DPI.png`,
-      layerBlob
-    );
+    const whiteLayersFolder = root.folder('WhiteShirt_Layers_300DPI')!;
+    for (let i = 0; i < whiteResult.layers.length; i++) {
+      const layer = whiteResult.layers[i];
+      const layerBlob = await canvasToPngBlobAtDpi(layer.canvas, 300);
+      whiteLayersFolder.file(
+        `${String(i + 1).padStart(2, '0')}_${sanitizePathSegment(layer.id, 'layer')}_300DPI.png`,
+        layerBlob
+      );
+    }
+  } finally {
+    releaseDtfResult(whiteResult);
   }
 
   params.onProgress?.('Rendering Black Shirt variation at 300 DPI...');
@@ -282,22 +331,27 @@ export async function exportDesignBundleZip(params: {
     widthInches: params.widthInches,
     dpi: 300,
     layerOverrides: params.blackOverrides,
+    skipUnderbase: true,
   });
 
-  params.onProgress?.('Encoding Black Shirt PNG, PSD & transparent layers...');
-  const blackPng = await canvasToPngBlobAtDpi(blackResult.compositeCanvas, 300);
-  const blackPsd = buildPsdBlob(blackResult, 300);
-  root.file(`${params.design.fileSlug}_BlackShirt_300DPI.png`, blackPng);
-  root.file(`${params.design.fileSlug}_BlackShirt_300DPI_Layered.psd`, blackPsd);
+  try {
+    params.onProgress?.('Encoding Black Shirt PNG, PSD & transparent layers...');
+    const blackPng = await canvasToPngBlobAtDpi(blackResult.compositeCanvas, 300);
+    const blackPsd = buildPsdBlob(blackResult, 300);
+    root.file(`${safeSlug}_BlackShirt_300DPI.png`, blackPng);
+    root.file(`${safeSlug}_BlackShirt_300DPI_Layered.psd`, blackPsd);
 
-  const blackLayersFolder = root.folder('BlackShirt_Layers_300DPI')!;
-  for (let i = 0; i < blackResult.layers.length; i++) {
-    const layer = blackResult.layers[i];
-    const layerBlob = await canvasToPngBlobAtDpi(layer.canvas, 300);
-    blackLayersFolder.file(
-      `${String(i + 1).padStart(2, '0')}_${layer.id}_300DPI.png`,
-      layerBlob
-    );
+    const blackLayersFolder = root.folder('BlackShirt_Layers_300DPI')!;
+    for (let i = 0; i < blackResult.layers.length; i++) {
+      const layer = blackResult.layers[i];
+      const layerBlob = await canvasToPngBlobAtDpi(layer.canvas, 300);
+      blackLayersFolder.file(
+        `${String(i + 1).padStart(2, '0')}_${sanitizePathSegment(layer.id, 'layer')}_300DPI.png`,
+        layerBlob
+      );
+    }
+  } finally {
+    releaseDtfResult(blackResult);
   }
 
   const specText = buildSpecSheetText({
@@ -315,7 +369,7 @@ export async function exportDesignBundleZip(params: {
 
   params.onProgress?.('Compressing production ZIP archive...');
   const zipBlob = await zip.generateAsync({ type: 'blob' });
-  triggerDownload(zipBlob, `${params.design.fileSlug}_DTF_White_And_Black_300DPI.zip`);
+  triggerDownload(zipBlob, `${safeSlug}_DTF_White_And_Black_300DPI.zip`);
 }
 
 /**
@@ -336,7 +390,8 @@ export async function exportAllDesignsProductionZip(params: {
 
   for (let idx = 0; idx < params.items.length; idx++) {
     const item = params.items[idx];
-    const folder = zip.folder(`${String(idx + 1).padStart(2, '0')}_${item.design.fileSlug}`)!;
+    const safeSlug = sanitizePathSegment(item.design.fileSlug, `design_${idx + 1}`);
+    const folder = zip.folder(`${String(idx + 1).padStart(2, '0')}_${safeSlug}`)!;
 
     params.onProgress?.(`Rendering ${item.design.shortName} (White Shirt · 300 DPI)...`);
     const whiteResult = await renderDtfTransfer({
@@ -346,23 +401,28 @@ export async function exportAllDesignsProductionZip(params: {
       widthInches: item.widthInches,
       dpi: 300,
       layerOverrides: item.whiteOverrides,
+      skipUnderbase: true,
     });
-    folder.file(
-      `${item.design.fileSlug}_WhiteShirt_300DPI.png`,
-      await canvasToPngBlobAtDpi(whiteResult.compositeCanvas, 300)
-    );
-    folder.file(
-      `${item.design.fileSlug}_WhiteShirt_300DPI_Layered.psd`,
-      buildPsdBlob(whiteResult, 300)
-    );
-
-    const wLayers = folder.folder('WhiteShirt_Layers_300DPI')!;
-    for (let i = 0; i < whiteResult.layers.length; i++) {
-      const layer = whiteResult.layers[i];
-      wLayers.file(
-        `${String(i + 1).padStart(2, '0')}_${layer.id}_300DPI.png`,
-        await canvasToPngBlobAtDpi(layer.canvas, 300)
+    try {
+      folder.file(
+        `${safeSlug}_WhiteShirt_300DPI.png`,
+        await canvasToPngBlobAtDpi(whiteResult.compositeCanvas, 300)
       );
+      folder.file(
+        `${safeSlug}_WhiteShirt_300DPI_Layered.psd`,
+        buildPsdBlob(whiteResult, 300)
+      );
+
+      const wLayers = folder.folder('WhiteShirt_Layers_300DPI')!;
+      for (let i = 0; i < whiteResult.layers.length; i++) {
+        const layer = whiteResult.layers[i];
+        wLayers.file(
+          `${String(i + 1).padStart(2, '0')}_${sanitizePathSegment(layer.id, 'layer')}_300DPI.png`,
+          await canvasToPngBlobAtDpi(layer.canvas, 300)
+        );
+      }
+    } finally {
+      releaseDtfResult(whiteResult);
     }
 
     params.onProgress?.(`Rendering ${item.design.shortName} (Black Shirt · 300 DPI)...`);
@@ -373,23 +433,28 @@ export async function exportAllDesignsProductionZip(params: {
       widthInches: item.widthInches,
       dpi: 300,
       layerOverrides: item.blackOverrides,
+      skipUnderbase: true,
     });
-    folder.file(
-      `${item.design.fileSlug}_BlackShirt_300DPI.png`,
-      await canvasToPngBlobAtDpi(blackResult.compositeCanvas, 300)
-    );
-    folder.file(
-      `${item.design.fileSlug}_BlackShirt_300DPI_Layered.psd`,
-      buildPsdBlob(blackResult, 300)
-    );
-
-    const bLayers = folder.folder('BlackShirt_Layers_300DPI')!;
-    for (let i = 0; i < blackResult.layers.length; i++) {
-      const layer = blackResult.layers[i];
-      bLayers.file(
-        `${String(i + 1).padStart(2, '0')}_${layer.id}_300DPI.png`,
-        await canvasToPngBlobAtDpi(layer.canvas, 300)
+    try {
+      folder.file(
+        `${safeSlug}_BlackShirt_300DPI.png`,
+        await canvasToPngBlobAtDpi(blackResult.compositeCanvas, 300)
       );
+      folder.file(
+        `${safeSlug}_BlackShirt_300DPI_Layered.psd`,
+        buildPsdBlob(blackResult, 300)
+      );
+
+      const bLayers = folder.folder('BlackShirt_Layers_300DPI')!;
+      for (let i = 0; i < blackResult.layers.length; i++) {
+        const layer = blackResult.layers[i];
+        bLayers.file(
+          `${String(i + 1).padStart(2, '0')}_${sanitizePathSegment(layer.id, 'layer')}_300DPI.png`,
+          await canvasToPngBlobAtDpi(layer.canvas, 300)
+        );
+      }
+    } finally {
+      releaseDtfResult(blackResult);
     }
 
     folder.file(

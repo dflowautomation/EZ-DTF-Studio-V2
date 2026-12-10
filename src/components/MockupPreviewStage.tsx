@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -10,7 +10,6 @@ import {
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
-import { MockupMaximizeModal } from './MockupMaximizeModal';
 import {
   APPAREL_CATALOG,
   DARK_FABRIC_SWATCHES,
@@ -23,6 +22,10 @@ import {
   type LoadedApparelTemplate,
   type PlacementPreset,
 } from '../dtf/apparelCatalog';
+
+const MockupMaximizeModal = lazy(() =>
+  import('./MockupMaximizeModal').then((m) => ({ default: m.MockupMaximizeModal }))
+);
 import {
   GARMENT_SIZES,
   formatCompactLength,
@@ -92,6 +95,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   const [flipTransferY, setFlipTransferY] = useState<boolean>(false);
   const [showMobileOptions, setShowMobileOptions] = useState<boolean>(false);
   const [loadingTemplates, setLoadingTemplates] = useState<boolean>(true);
+  const [templateError, setTemplateError] = useState<string | null>(null);
 
   const [whiteTemplate, setWhiteTemplate] = useState<LoadedApparelTemplate | null>(null);
   const [blackTemplate, setBlackTemplate] = useState<LoadedApparelTemplate | null>(null);
@@ -180,6 +184,9 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   useEffect(() => {
     let cancelled = false;
     setLoadingTemplates(true);
+    setTemplateError(null);
+    setWhiteTemplate(null);
+    setBlackTemplate(null);
 
     Promise.all([
       loadApparelTemplate(activeApparel, 'white', placement),
@@ -193,13 +200,18 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       })
       .catch((err) => {
         console.error('Failed to load apparel templates:', err);
-        if (!cancelled) setLoadingTemplates(false);
+        if (!cancelled) {
+          setLoadingTemplates(false);
+          const msg = `Could not load ${activeApparel.label.toLowerCase()} template image.`;
+          setTemplateError(msg);
+          onNotify(msg);
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [activeApparel, placement]);
+  }, [activeApparel, placement, onNotify]);
 
   // Render White / Light Garment Mockup Canvas
   useEffect(() => {
@@ -375,8 +387,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     const drag = dragStateRef.current;
     if (drag?.dragging) {
       const sensitivity = hasZoomCrop && sleeveCloseup ? 0.35 : 0.56;
-      const dx = (e.clientX - drag.startClientX) / (drag.rectW * sensitivity);
-      const dy = (e.clientY - drag.startClientY) / (drag.rectH * 0.42);
+      const dx = (e.clientX - drag.startClientX) / Math.max(1, drag.rectW * sensitivity);
+      const dy = (e.clientY - drag.startClientY) / Math.max(1, drag.rectH * 0.42);
       setOffset({
         x: Math.max(-0.55, Math.min(0.55, drag.startOffsetX + dx)),
         y: Math.max(-0.45, Math.min(0.55, drag.startOffsetY + dy)),
@@ -392,9 +404,15 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
 
   const downloadCanvasPng = useCallback(
     (canvas: HTMLCanvasElement | null, filename: string, label: string) => {
-      if (!canvas) return;
+      if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+        onNotify('Mockup canvas is not ready yet.');
+        return;
+      }
       canvas.toBlob((blob) => {
-        if (!blob) return;
+        if (!blob) {
+          onNotify(`Failed to encode ${label} — please retry.`);
+          return;
+        }
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -402,7 +420,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+        window.setTimeout(() => URL.revokeObjectURL(url), 30000);
         onNotify(`Saved ${label}`);
       }, 'image/png');
     },
@@ -410,6 +428,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   );
 
   const handleDownloadDualProof = () => {
+    if (!whiteTemplate || !blackTemplate) {
+      onNotify('Garment templates are not loaded yet.');
+      return;
+    }
     const wc = whiteCanvasRef.current;
     const bc = blackCanvasRef.current;
     if (!wc || !bc) return;
@@ -467,6 +489,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     const activeSwatch = isWhite ? activeLightSwatch : activeDarkSwatch;
     const canvasRef = isWhite ? whiteCanvasRef : blackCanvasRef;
     const loupeRef = isWhite ? whiteLoupeRef : blackLoupeRef;
+    const activeTemplate = isWhite ? whiteTemplate : blackTemplate;
     const isHovered = hoverInfo?.variation === v;
 
     return (
@@ -509,11 +532,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                     onClick={() =>
                       isWhite ? setLightSwatchId(swatch.id) : setDarkSwatchId(swatch.id)
                     }
-                    className={`w-6 h-6 rounded-md transition-transform cursor-pointer shrink-0 ${
-                      selected
+                    className={`w-6 h-6 rounded-md transition-transform cursor-pointer shrink-0 ${selected
                         ? 'ring-2 ring-[#3B82F6] ring-offset-2 ring-offset-[var(--bg-card)] scale-105'
                         : 'border border-neutral-500/45 hover:scale-105'
-                    }`}
+                      }`}
                     style={{ backgroundColor: swatch.hex }}
                   />
                 );
@@ -546,26 +568,31 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
             onPointerDown={handlePointerDown}
             onPointerMove={(e) => handlePointerMove(e, v)}
             onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
             onPointerLeave={() => {
               handlePointerUp();
               setHoverInfo((prev) => (prev?.variation === v ? null : prev));
             }}
-            className={`relative inline-block select-none overflow-hidden rounded-lg ${
-              loupeActive ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'
-            }`}
+            className={`relative inline-block select-none overflow-hidden rounded-lg ${loupeActive ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'
+              }`}
           >
             <canvas
               ref={canvasRef}
-              className={`block w-auto max-w-full object-contain rounded-lg ${
-                viewMode === 'both'
+              className={`block w-auto max-w-full object-contain rounded-lg ${viewMode === 'both'
                   ? 'max-h-[400px] sm:max-h-[300px] md:max-h-[440px] xl:max-h-[calc(100dvh-345px)]'
                   : 'max-h-[440px] sm:max-h-[320px] md:max-h-[500px] xl:max-h-[calc(100dvh-325px)]'
-              }`}
+                }`}
             />
 
             {loadingTemplates && (
               <div className="absolute inset-0 bg-[#101319]/80 flex items-center justify-center text-xs text-neutral-300">
                 Loading {activeApparel.label.toLowerCase()} template...
+              </div>
+            )}
+
+            {!loadingTemplates && templateError && !activeTemplate && (
+              <div className="absolute inset-0 bg-[#101319]/90 p-4 flex items-center justify-center text-center text-xs text-red-300">
+                {templateError}
               </div>
             )}
 
@@ -608,7 +635,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
           </div>
           <button
             type="button"
-            disabled={loadingTemplates}
+            disabled={loadingTemplates || !activeTemplate}
             data-tooltip={`Save this ${activeSwatch.label} ${activeApparel.label} mockup as PNG`}
             onClick={() => {
               const sizeSlug = activeApparel.supportsSizing
@@ -661,11 +688,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                   aria-selected={selected}
                   data-tooltip={`Preview artwork on a ${item.label.toLowerCase()} template`}
                   onClick={() => handleSelectApparel(item.id)}
-                  className={`px-1.5 sm:px-2.5 py-1.5 sm:py-1 rounded text-[11px] sm:text-xs text-center transition-colors truncate sm:whitespace-nowrap sm:shrink-0 cursor-pointer ${
-                    selected
+                  className={`px-1.5 sm:px-2.5 py-1.5 sm:py-1 rounded text-[11px] sm:text-xs text-center transition-colors truncate sm:whitespace-nowrap sm:shrink-0 cursor-pointer ${selected
                       ? 'bg-[#2563EB] text-white font-medium'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
+                    }`}
                 >
                   {item.label}
                 </button>
@@ -704,11 +730,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                 type="button"
                 data-tooltip={mode.tip}
                 onClick={() => setViewMode(mode.id)}
-                className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${
-                  viewMode === mode.id
+                className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${viewMode === mode.id
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                  }`}
               >
                 <span className="sm:hidden">{mode.shortLabel}</span>
                 <span className="hidden sm:inline">{mode.label}</span>
@@ -724,11 +749,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                 ? 'Hide size, opacity, loupe, and proof export options'
                 : 'Show size, opacity, fabric fold, loupe, and proof export options'
             }
-            className={`lg:hidden px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-              showMobileOptions
+            className={`lg:hidden px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${showMobileOptions
                 ? 'bg-[#2563EB] border-[#2563EB] text-white'
                 : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
+              }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>
@@ -760,11 +784,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                   type="button"
                   data-tooltip={`Position transfer on ${meta.label.toLowerCase()} zone`}
                   onClick={() => handleSelectPlacement(pId)}
-                  className={`px-2 sm:px-2.5 py-1 rounded text-[11px] sm:text-xs transition-colors whitespace-nowrap cursor-pointer ${
-                    active
+                  className={`px-2 sm:px-2.5 py-1 rounded text-[11px] sm:text-xs transition-colors whitespace-nowrap cursor-pointer ${active
                       ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
+                    }`}
                 >
                   {meta.label}
                 </button>
@@ -781,11 +804,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                   : 'Zoom 2.3× onto the sleeve print zone'
               }
               onClick={() => setSleeveCloseup((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                sleeveCloseup
+              className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${sleeveCloseup
                   ? 'bg-[#2563EB] border-[#2563EB] text-white'
                   : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
+                }`}
             >
               <Focus className="w-3.5 h-3.5" />
               <span>Sleeve Close-Up</span>
@@ -814,11 +836,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                 : 'Hover over garments to inspect halftone dots at 4.5×'
             }
             onClick={() => setLoupeActive((v) => !v)}
-            className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-              loupeActive
+            className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${loupeActive
                 ? 'bg-[#2563EB] border-[#2563EB] text-white'
                 : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
+              }`}
           >
             <Search className="w-3.5 h-3.5" />
             <span>Fabric Loupe</span>
@@ -827,7 +848,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
           {viewMode === 'both' && (
             <button
               type="button"
-              disabled={loadingTemplates}
+              disabled={loadingTemplates || !whiteTemplate || !blackTemplate}
               data-tooltip="Download a combined side-by-side light and dark proof PNG"
               onClick={handleDownloadDualProof}
               className="px-3 py-1.5 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
@@ -841,9 +862,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
 
       {/* Row 3: Synced Garment Size (Tops Only) + Transfer Opacity & Fabric Fold Strip */}
       <div
-        className={`${
-          showMobileOptions ? 'flex' : 'hidden lg:flex'
-        } px-2.5 sm:px-5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas-well)] flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs shrink-0`}
+        className={`${showMobileOptions ? 'flex' : 'hidden lg:flex'
+          } px-2.5 sm:px-5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas-well)] flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs shrink-0`}
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {activeApparel.supportsSizing && (
@@ -860,11 +880,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                         : 'Switch mockup proportions to wider oversized fit'
                     }
                     onClick={() => onChangeGarmentFit(fit)}
-                    className={`px-2 py-0.5 rounded text-[11px] transition-colors whitespace-nowrap cursor-pointer ${
-                      garmentFit === fit
+                    className={`px-2 py-0.5 rounded text-[11px] transition-colors whitespace-nowrap cursor-pointer ${garmentFit === fit
                         ? 'bg-[#2563EB] text-white font-medium'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
+                      }`}
                   >
                     {fit === 'standard' ? 'Standard' : 'Oversized'}
                   </button>
@@ -931,11 +950,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       {/* Main Garment Mockup Proof Grid */}
       <div className="p-2.5 sm:p-4 lg:flex-1 lg:overflow-auto lg:p-5">
         <div
-          className={`mx-auto xl:h-full ${
-            viewMode === 'both'
+          className={`mx-auto xl:h-full ${viewMode === 'both'
               ? 'grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4 lg:gap-5 max-w-[1320px]'
               : 'max-w-[680px]'
-          }`}
+            }`}
         >
           {(viewMode === 'both' || viewMode === 'white') && renderGarmentCard('white')}
           {(viewMode === 'both' || viewMode === 'black') && renderGarmentCard('black')}
@@ -944,60 +962,62 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
 
       {/* Maximized Interactive Mockup Modal */}
       {maximizedVariation !== null && (
-        <MockupMaximizeModal
-          variation={maximizedVariation}
-          onChangeVariation={setMaximizedVariation}
-          apparel={activeApparel}
-          whiteTemplate={whiteTemplate}
-          blackTemplate={blackTemplate}
-          loadingTemplates={loadingTemplates}
-          whiteResult={whiteResult}
-          blackResult={blackResult}
-          settings={settings}
-          lightSwatchId={lightSwatchId}
-          darkSwatchId={darkSwatchId}
-          onChangeLightSwatchId={setLightSwatchId}
-          onChangeDarkSwatchId={setDarkSwatchId}
-          placement={placement}
-          onSelectPlacement={handleSelectPlacement}
-          sleeveCloseup={sleeveCloseup}
-          onToggleSleeveCloseup={() => setSleeveCloseup((v) => !v)}
-          widthInches={widthInches}
-          heightInches={heightInches}
-          onChangeWidthInches={onChangeWidthInches}
-          unit={unit}
-          garmentFit={garmentFit}
-          garmentSize={garmentSize}
-          onChangeGarmentFit={onChangeGarmentFit}
-          onChangeGarmentSize={onChangeGarmentSize}
-          offset={offset}
-          onChangeOffset={setOffset}
-          customScale={customScale}
-          onChangeCustomScale={setCustomScale}
-          extraRotationDeg={extraRotationDeg}
-          onChangeExtraRotationDeg={setExtraRotationDeg}
-          flipTransferX={flipTransferX}
-          flipTransferY={flipTransferY}
-          onToggleFlipX={() => setFlipTransferX((v) => !v)}
-          onToggleFlipY={() => setFlipTransferY((v) => !v)}
-          transferOpacity={transferOpacity}
-          onChangeTransferOpacity={setTransferOpacity}
-          fabricBlend={fabricBlend}
-          onChangeFabricBlend={setFabricBlend}
-          onResetTransform={handleResetTransform}
-          onSaveMockup={(canvas, v) => {
-            const swatch = v === 'white' ? activeLightSwatch : activeDarkSwatch;
-            const sizeSlug = activeApparel.supportsSizing
-              ? `_${garmentSize}_${garmentFit}`
-              : '';
-            downloadCanvasPng(
-              canvas,
-              `${fileSlug}_${activeApparel.id}${sizeSlug}_${placement}_${swatch.id}_Mockup.png`,
-              `${activeApparel.label} (${swatch.label}) Mockup PNG`
-            );
-          }}
-          onMinimize={() => setMaximizedVariation(null)}
-        />
+        <Suspense fallback={null}>
+          <MockupMaximizeModal
+            variation={maximizedVariation}
+            onChangeVariation={setMaximizedVariation}
+            apparel={activeApparel}
+            whiteTemplate={whiteTemplate}
+            blackTemplate={blackTemplate}
+            loadingTemplates={loadingTemplates}
+            whiteResult={whiteResult}
+            blackResult={blackResult}
+            settings={settings}
+            lightSwatchId={lightSwatchId}
+            darkSwatchId={darkSwatchId}
+            onChangeLightSwatchId={setLightSwatchId}
+            onChangeDarkSwatchId={setDarkSwatchId}
+            placement={placement}
+            onSelectPlacement={handleSelectPlacement}
+            sleeveCloseup={sleeveCloseup}
+            onToggleSleeveCloseup={() => setSleeveCloseup((v) => !v)}
+            widthInches={widthInches}
+            heightInches={heightInches}
+            onChangeWidthInches={onChangeWidthInches}
+            unit={unit}
+            garmentFit={garmentFit}
+            garmentSize={garmentSize}
+            onChangeGarmentFit={onChangeGarmentFit}
+            onChangeGarmentSize={onChangeGarmentSize}
+            offset={offset}
+            onChangeOffset={setOffset}
+            customScale={customScale}
+            onChangeCustomScale={setCustomScale}
+            extraRotationDeg={extraRotationDeg}
+            onChangeExtraRotationDeg={setExtraRotationDeg}
+            flipTransferX={flipTransferX}
+            flipTransferY={flipTransferY}
+            onToggleFlipX={() => setFlipTransferX((v) => !v)}
+            onToggleFlipY={() => setFlipTransferY((v) => !v)}
+            transferOpacity={transferOpacity}
+            onChangeTransferOpacity={setTransferOpacity}
+            fabricBlend={fabricBlend}
+            onChangeFabricBlend={setFabricBlend}
+            onResetTransform={handleResetTransform}
+            onSaveMockup={(canvas, v) => {
+              const swatch = v === 'white' ? activeLightSwatch : activeDarkSwatch;
+              const sizeSlug = activeApparel.supportsSizing
+                ? `_${garmentSize}_${garmentFit}`
+                : '';
+              downloadCanvasPng(
+                canvas,
+                `${fileSlug}_${activeApparel.id}${sizeSlug}_${placement}_${swatch.id}_Mockup.png`,
+                `${activeApparel.label} (${swatch.label}) Mockup PNG`
+              );
+            }}
+            onMinimize={() => setMaximizedVariation(null)}
+          />
+        </Suspense>
       )}
     </main>
   );

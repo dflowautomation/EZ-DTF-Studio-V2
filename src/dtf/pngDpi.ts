@@ -42,7 +42,8 @@ function readUint32BE(src: Uint8Array, offset: number): number {
 }
 
 function createPhysChunk(dpi: number): Uint8Array {
-  const ppm = Math.round(dpi / 0.0254); // 300 DPI -> 11811 pixels/meter
+  const safeDpi = Number.isFinite(dpi) && dpi > 0 ? dpi : 300;
+  const ppm = Math.round(safeDpi / 0.0254); // 300 DPI -> 11811 pixels/meter
   const chunk = new Uint8Array(4 + 4 + 9 + 4);
   writeUint32BE(chunk, 0, 9); // Data length = 9 bytes
   // Chunk type: 'pHYs'
@@ -62,13 +63,17 @@ function createPhysChunk(dpi: number): Uint8Array {
 
 export function injectPngDpi(pngBuffer: ArrayBuffer, dpi = 300): Blob {
   const src = new Uint8Array(pngBuffer);
-  // Verify 8-byte PNG signature
+  // Verify full 8-byte PNG signature
   if (
     src.length < 33 ||
     src[0] !== 0x89 ||
     src[1] !== 0x50 ||
     src[2] !== 0x4e ||
-    src[3] !== 0x47
+    src[3] !== 0x47 ||
+    src[4] !== 0x0d ||
+    src[5] !== 0x0a ||
+    src[6] !== 0x1a ||
+    src[7] !== 0x0a
   ) {
     return new Blob([src], { type: 'image/png' });
   }
@@ -108,6 +113,10 @@ export function injectPngDpi(pngBuffer: ArrayBuffer, dpi = 300): Blob {
     }
 
     offset += totalChunkLen;
+  }
+
+  if (!inserted) {
+    return new Blob([src], { type: 'image/png' });
   }
 
   const totalLen = parts.reduce((acc, p) => acc + p.length, 0);

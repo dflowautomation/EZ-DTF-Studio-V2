@@ -89,67 +89,78 @@
   }
 }
 
-.font-display {
-  font-family: var(--font-display);
-}
+@layer utilities {
+  .font-display {
+    font-family: var(--font-display);
+  }
 
-.font-mono-tabular {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
 
-/* Transparency checkerboard matching pre-press RIP software */
-.bg-transparency-grid {
-  background-color: #d8dce2;
-  background-image:
-    linear-gradient(45deg, #b8bec8 25%, transparent 25%),
-    linear-gradient(-45deg, #b8bec8 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #b8bec8 75%),
-    linear-gradient(-45deg, transparent 75%, #b8bec8 75%);
-  background-size: 16px 16px;
-  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
-}
+  /* Transparency checkerboard matching pre-press RIP software */
+  .bg-transparency-grid {
+    background-color: #d8dce2;
+    background-image:
+      linear-gradient(45deg, #b8bec8 25%, transparent 25%),
+      linear-gradient(-45deg, #b8bec8 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #b8bec8 75%),
+      linear-gradient(-45deg, transparent 75%, #b8bec8 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  }
 
-/* Subtle cotton knit fabric texture for White Shirt garment preview */
-.bg-shirt-white {
-  background-color: #f4f5f7;
-  background-image:
-    repeating-linear-gradient(
-      90deg,
-      rgba(15, 23, 42, 0.018) 0px,
-      rgba(15, 23, 42, 0.018) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    repeating-linear-gradient(
-      0deg,
-      rgba(15, 23, 42, 0.014) 0px,
-      rgba(15, 23, 42, 0.014) 1px,
-      transparent 1px,
-      transparent 4px
-    ),
-    radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.9), rgba(232, 235, 240, 0.85));
-}
+  /* Subtle cotton knit fabric texture for White Shirt garment preview */
+  .bg-shirt-white {
+    background-color: #f4f5f7;
+    background-image:
+      repeating-linear-gradient(
+        90deg,
+        rgba(15, 23, 42, 0.018) 0px,
+        rgba(15, 23, 42, 0.018) 1px,
+        transparent 1px,
+        transparent 3px
+      ),
+      repeating-linear-gradient(
+        0deg,
+        rgba(15, 23, 42, 0.014) 0px,
+        rgba(15, 23, 42, 0.014) 1px,
+        transparent 1px,
+        transparent 4px
+      ),
+      radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.9), rgba(232, 235, 240, 0.85));
+  }
 
-/* Subtle heavyweight cotton texture for Black Shirt garment preview */
-.bg-shirt-black {
-  background-color: #131519;
-  background-image:
-    repeating-linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.022) 0px,
-      rgba(255, 255, 255, 0.022) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    repeating-linear-gradient(
-      0deg,
-      rgba(255, 255, 255, 0.015) 0px,
-      rgba(255, 255, 255, 0.015) 1px,
-      transparent 1px,
-      transparent 4px
-    ),
-    radial-gradient(circle at 50% 35%, rgba(36, 40, 48, 0.45), rgba(12, 14, 18, 0.96));
+  /* Subtle heavyweight cotton texture for Black Shirt garment preview */
+  .bg-shirt-black {
+    background-color: #131519;
+    background-image:
+      repeating-linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0.022) 0px,
+        rgba(255, 255, 255, 0.022) 1px,
+        transparent 1px,
+        transparent 3px
+      ),
+      repeating-linear-gradient(
+        0deg,
+        rgba(255, 255, 255, 0.015) 0px,
+        rgba(255, 255, 255, 0.015) 1px,
+        transparent 1px,
+        transparent 4px
+      ),
+      radial-gradient(circle at 50% 35%, rgba(36, 40, 48, 0.45), rgba(12, 14, 18, 0.96));
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* Clean restrained studio scrollbars */
@@ -169,15 +180,6 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--scroll-thumb-hover);
-}
-
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
 }
 
 /* Precision range sliders */

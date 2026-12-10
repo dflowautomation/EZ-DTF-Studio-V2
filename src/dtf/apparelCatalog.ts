@@ -1,9 +1,21 @@
 import {
+  CM_PER_INCH,
   getGarmentSizeSpec,
   type GarmentFit,
   type GarmentSize,
   type GarmentVariation,
+  type MeasurementUnit,
 } from './types';
+
+const APPAREL_IMAGES = import.meta.glob('/src/assets/images/*.jpg', {
+  eager: true,
+  import: 'default',
+}) as Record<string, string>;
+
+function apparelImg(filename: string): string {
+  const key = `/src/assets/images/${filename}`;
+  return APPAREL_IMAGES[key] ?? key;
+}
 
 export type ApparelType =
   | 'tshirt'
@@ -91,12 +103,12 @@ export const PLACEMENT_META: Record<PlacementPreset, PlacementMeta> = {
 
 export function formatPlacementShortSpec(
   placement: PlacementPreset,
-  unit: 'in' | 'cm'
+  unit: MeasurementUnit
 ): string {
   const meta = PLACEMENT_META[placement];
   if (!meta.approxInches) return meta.label;
   if (unit === 'cm') {
-    const cm = (meta.approxInches * 2.54).toFixed(1);
+    const cm = (meta.approxInches * CM_PER_INCH).toFixed(1);
     return `${meta.label} (~${cm} cm)`;
   }
   return meta.shortSpec;
@@ -151,8 +163,8 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 0,
-    whiteImageUrl: '/src/assets/images/tshirt_blank_white_front_1796873979234.jpg',
-    blackImageUrl: '/src/assets/images/tshirt_blank_black_front_1796873919515.jpg',
+    whiteImageUrl: apparelImg('tshirt_blank_white_front_1796873979234.jpg'),
+    blackImageUrl: apparelImg('tshirt_blank_black_front_1796873919515.jpg'),
     torsoWidthNorm: 0.56,
     torsoInches: 20.5,
     placements: ['full-front', 'left-chest', 'full-back', 'left-sleeve', 'right-sleeve', 'oversized'],
@@ -167,7 +179,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.48,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: '/src/assets/images/apparel_tshirt_back_white_1796877197089.jpg',
+        imageUrl: apparelImg('apparel_tshirt_back_white_1796877197089.jpg'),
       },
       'left-sleeve': {
         centerX: 0.515,
@@ -177,7 +189,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.185,
         isSleeve: true,
-        imageUrl: '/src/assets/images/apparel_tshirt_side_white_1796877445041.jpg',
+        imageUrl: apparelImg('apparel_tshirt_side_white_1796877445041.jpg'),
       },
       'right-sleeve': {
         centerX: 0.485,
@@ -188,7 +200,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.185,
         isSleeve: true,
         flipX: true,
-        imageUrl: '/src/assets/images/apparel_tshirt_side_white_1796877445041.jpg',
+        imageUrl: apparelImg('apparel_tshirt_side_white_1796877445041.jpg'),
       },
       oversized: { centerX: 0.5, centerY: 0.475, maxWidth: 0.52, maxHeight: 0.5, scaleFactor: 1.0 },
     },
@@ -202,7 +214,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 1.5,
-    whiteImageUrl: '/src/assets/images/apparel_hoodie_white_1796876341888.jpg',
+    whiteImageUrl: apparelImg('apparel_hoodie_white_1796876341888.jpg'),
     torsoWidthNorm: 0.52,
     torsoInches: 22.0,
     placements: ['full-front', 'left-chest', 'full-back', 'left-sleeve', 'right-sleeve', 'oversized'],
@@ -217,7 +229,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.36,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: '/src/assets/images/apparel_hoodie_back_white_1796877184270.jpg',
+        imageUrl: apparelImg('apparel_hoodie_back_white_1796877184270.jpg'),
       },
       'left-sleeve': {
         centerX: 0.515,
@@ -227,7 +239,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.175,
         isSleeve: true,
-        imageUrl: '/src/assets/images/apparel_hoodie_side_white_1796877446487.jpg',
+        imageUrl: apparelImg('apparel_hoodie_side_white_1796877446487.jpg'),
       },
       'right-sleeve': {
         centerX: 0.485,
@@ -238,7 +250,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.175,
         isSleeve: true,
         flipX: true,
-        imageUrl: '/src/assets/images/apparel_hoodie_side_white_1796877446487.jpg',
+        imageUrl: apparelImg('apparel_hoodie_side_white_1796877446487.jpg'),
       },
       oversized: { centerX: 0.5, centerY: 0.495, maxWidth: 0.46, maxHeight: 0.29, scaleFactor: 1.0 },
     },
@@ -253,7 +265,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 0,
-    whiteImageUrl: '/src/assets/images/apparel_longsleeve_white_1796876342692.jpg',
+    whiteImageUrl: apparelImg('apparel_longsleeve_white_1796876342692.jpg'),
     torsoWidthNorm: 0.52,
     torsoInches: 20.5,
     placements: ['full-front', 'left-chest', 'full-back', 'left-sleeve', 'right-sleeve', 'oversized'],
@@ -268,7 +280,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.47,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: '/src/assets/images/apparel_longsleeve_back_white_1796877184745.jpg',
+        imageUrl: apparelImg('apparel_longsleeve_back_white_1796877184745.jpg'),
       },
       'left-sleeve': {
         centerX: 0.51,
@@ -278,7 +290,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.17,
         isSleeve: true,
-        imageUrl: '/src/assets/images/apparel_longsleeve_side_white_1796877447490.jpg',
+        imageUrl: apparelImg('apparel_longsleeve_side_white_1796877447490.jpg'),
       },
       'right-sleeve': {
         centerX: 0.49,
@@ -289,7 +301,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.17,
         isSleeve: true,
         flipX: true,
-        imageUrl: '/src/assets/images/apparel_longsleeve_side_white_1796877447490.jpg',
+        imageUrl: apparelImg('apparel_longsleeve_side_white_1796877447490.jpg'),
       },
       oversized: { centerX: 0.5, centerY: 0.475, maxWidth: 0.49, maxHeight: 0.49, scaleFactor: 1.0 },
     },
@@ -303,7 +315,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 0,
-    whiteImageUrl: '/src/assets/images/apparel_sleeveless_white_1796876342469.jpg',
+    whiteImageUrl: apparelImg('apparel_sleeveless_white_1796876342469.jpg'),
     torsoWidthNorm: 0.66,
     torsoInches: 20.5,
     placements: ['full-front', 'left-chest', 'full-back', 'left-side', 'right-side', 'oversized'],
@@ -318,7 +330,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.52,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: '/src/assets/images/apparel_sleeveless_back_white_1796877187196.jpg',
+        imageUrl: apparelImg('apparel_sleeveless_back_white_1796877187196.jpg'),
       },
       'left-side': {
         centerX: 0.505,
@@ -328,7 +340,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.28,
         isSleeve: true,
-        imageUrl: '/src/assets/images/apparel_sleeveless_side_white_1796877449506.jpg',
+        imageUrl: apparelImg('apparel_sleeveless_side_white_1796877449506.jpg'),
       },
       'right-side': {
         centerX: 0.495,
@@ -339,7 +351,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.28,
         isSleeve: true,
         flipX: true,
-        imageUrl: '/src/assets/images/apparel_sleeveless_side_white_1796877449506.jpg',
+        imageUrl: apparelImg('apparel_sleeveless_side_white_1796877449506.jpg'),
       },
       oversized: { centerX: 0.5, centerY: 0.5, maxWidth: 0.58, maxHeight: 0.54, scaleFactor: 1.0 },
     },
@@ -353,7 +365,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 0.5,
-    whiteImageUrl: '/src/assets/images/apparel_jersey_white_1796876344817.jpg',
+    whiteImageUrl: apparelImg('apparel_jersey_white_1796876344817.jpg'),
     torsoWidthNorm: 0.66,
     torsoInches: 21.0,
     placements: ['full-front', 'left-chest', 'full-back', 'left-side', 'right-side', 'oversized'],
@@ -368,7 +380,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.52,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: '/src/assets/images/apparel_jersey_back_white_1796877188305.jpg',
+        imageUrl: apparelImg('apparel_jersey_back_white_1796877188305.jpg'),
       },
       'left-side': {
         centerX: 0.515,
@@ -378,7 +390,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.25,
         isSleeve: true,
-        imageUrl: '/src/assets/images/apparel_jersey_side_white_1796877450720.jpg',
+        imageUrl: apparelImg('apparel_jersey_side_white_1796877450720.jpg'),
       },
       'right-side': {
         centerX: 0.485,
@@ -389,7 +401,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.25,
         isSleeve: true,
         flipX: true,
-        imageUrl: '/src/assets/images/apparel_jersey_side_white_1796877450720.jpg',
+        imageUrl: apparelImg('apparel_jersey_side_white_1796877450720.jpg'),
       },
       oversized: { centerX: 0.5, centerY: 0.515, maxWidth: 0.58, maxHeight: 0.52, scaleFactor: 1.0 },
     },
@@ -403,7 +415,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 0,
-    whiteImageUrl: '/src/assets/images/apparel_polo_white_1796876344028.jpg',
+    whiteImageUrl: apparelImg('apparel_polo_white_1796876344028.jpg'),
     torsoWidthNorm: 0.56,
     torsoInches: 20.5,
     placements: ['left-chest', 'full-front', 'full-back', 'left-sleeve', 'right-sleeve'],
@@ -418,7 +430,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.47,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: '/src/assets/images/apparel_polo_back_white_1796877189659.jpg',
+        imageUrl: apparelImg('apparel_polo_back_white_1796877189659.jpg'),
       },
       'left-sleeve': {
         centerX: 0.525,
@@ -428,7 +440,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.18,
         isSleeve: true,
-        imageUrl: '/src/assets/images/apparel_polo_side_white_1796877448763.jpg',
+        imageUrl: apparelImg('apparel_polo_side_white_1796877448763.jpg'),
       },
       'right-sleeve': {
         centerX: 0.475,
@@ -439,7 +451,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.18,
         isSleeve: true,
         flipX: true,
-        imageUrl: '/src/assets/images/apparel_polo_side_white_1796877448763.jpg',
+        imageUrl: apparelImg('apparel_polo_side_white_1796877448763.jpg'),
       },
     },
     backConvert: {
@@ -467,7 +479,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     label: 'Cap',
     category: 'headwear',
     supportsSizing: false,
-    whiteImageUrl: '/src/assets/images/apparel_cap_white_1796876345228.jpg',
+    whiteImageUrl: apparelImg('apparel_cap_white_1796876345228.jpg'),
     torsoWidthNorm: 0.62,
     torsoInches: 7.5,
     placements: ['front-panel', 'cap-left', 'cap-right', 'cap-back'],
@@ -489,7 +501,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 0.45,
         fixedWidthNorm: 0.24,
         rotationDeg: 6,
-        imageUrl: '/src/assets/images/apparel_cap_left_white_1796876893634.jpg',
+        imageUrl: apparelImg('apparel_cap_left_white_1796876893634.jpg'),
       },
       'cap-right': {
         centerX: 0.385,
@@ -499,7 +511,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 0.45,
         fixedWidthNorm: 0.24,
         rotationDeg: -6,
-        imageUrl: '/src/assets/images/apparel_cap_right_white_1796876896261.jpg',
+        imageUrl: apparelImg('apparel_cap_right_white_1796876896261.jpg'),
       },
       'cap-back': {
         centerX: 0.5,
@@ -508,7 +520,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.15,
         scaleFactor: 0.5,
         fixedWidthNorm: 0.29,
-        imageUrl: '/src/assets/images/apparel_cap_back_white_1796876894807.jpg',
+        imageUrl: apparelImg('apparel_cap_back_white_1796876894807.jpg'),
       },
     },
   },
@@ -847,14 +859,52 @@ export function loadApparelTemplate(
       const mask = new Uint8Array(total);
 
       if (!useNativeBlack) {
-        // Pure white apparel on dark matte slate studio backdrop -> ultra-clean luminance separation
-        for (let i = 0; i < total; i++) {
-          const o = i * 4;
+        // Pure white apparel on dark matte slate studio backdrop -> border-connected flood-fill
+        // so dark interior folds/collar tags are never punched transparent.
+        const visited = new Uint8Array(total);
+        const queue = new Int32Array(total);
+        let head = 0;
+        let tail = 0;
+
+        const isDarkBackdrop = (idx: number): boolean => {
+          const o = idx * 4;
           const lum = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
-          if (lum > 116) {
+          return lum <= 116;
+        };
+
+        const push = (idx: number) => {
+          if (!visited[idx] && isDarkBackdrop(idx)) {
+            visited[idx] = 1;
+            queue[tail++] = idx;
+          }
+        };
+
+        for (let x = 0; x < w; x++) {
+          push(x);
+          push((h - 1) * w + x);
+        }
+        for (let y = 1; y < h - 1; y++) {
+          push(y * w);
+          push(y * w + (w - 1));
+        }
+
+        while (head < tail) {
+          const idx = queue[head++];
+          const x = idx % w;
+          const y = (idx - x) / w;
+          if (x > 0) push(idx - 1);
+          if (x + 1 < w) push(idx + 1);
+          if (y > 0) push(idx - w);
+          if (y + 1 < h) push(idx + w);
+        }
+
+        for (let i = 0; i < total; i++) {
+          if (!visited[i]) {
             mask[i] = 255;
-          } else if (lum > 68) {
-            mask[i] = Math.round(((lum - 68) / 48) * 255);
+          } else {
+            const o = i * 4;
+            const lum = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+            mask[i] = lum > 68 ? Math.round(((lum - 68) / 48) * 255) : 0;
           }
         }
       } else {
@@ -939,6 +989,9 @@ export function loadApparelTemplate(
     };
     img.onerror = () => reject(new Error(`Failed to load studio garment template ${url}`));
     img.src = url;
+  }).catch((err) => {
+    templateCache.delete(cacheKey);
+    throw err;
   });
 
   templateCache.set(cacheKey, promise);
@@ -1268,52 +1321,54 @@ export function renderApparelMockupCanvas(params: {
   let renderedBounds: RenderedTransferBounds | null = null;
 
   // 3. Composite the live DTF transfer scaled accurately to the selected garment size & 300 DPI width
-  if (transfer && zone) {
+  const safeCustomScale = Number.isFinite(customScale) && customScale > 0 ? customScale : 1;
+  const safeWidthInches = Number.isFinite(widthInches) && widthInches > 0 ? widthInches : 10;
+  if (transfer && transfer.width > 0 && transfer.height > 0 && zone) {
     const effectiveChestInches = sizeSpec
       ? sizeSpec.chestInches + (apparel.chestOffsetInches ?? 0)
       : apparel.torsoInches;
     const torsoWidthPx = w * apparel.torsoWidthNorm * scaleX;
     const pxPerInch = torsoWidthPx / effectiveChestInches;
-    const aspect = transfer.width / Math.max(1, transfer.height);
+    const aspect = transfer.width / transfer.height;
 
     let drawW: number;
     if (sizeSpec) {
       if (placement === 'left-chest') {
         const chestPrintInches =
-          widthInches <= 5.5 ? widthInches : sizeSpec.pocketWidthInches;
-        drawW = Math.round(chestPrintInches * pxPerInch * customScale);
+          safeWidthInches <= 5.5 ? safeWidthInches : sizeSpec.pocketWidthInches;
+        drawW = Math.round(chestPrintInches * pxPerInch * safeCustomScale);
       } else if (placement === 'left-sleeve' || placement === 'right-sleeve') {
         const sleevePrintInches =
-          widthInches <= 5.0 ? widthInches : sizeSpec.sleeveWidthInches;
+          safeWidthInches <= 5.0 ? safeWidthInches : sizeSpec.sleeveWidthInches;
         const refScale = (sleevePrintInches / 3.75) * (22.0 / effectiveChestInches);
         const baseNorm = zone.fixedWidthNorm ?? 0.18;
         drawW = Math.round(
-          baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale)) * customScale
+          baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale)) * safeCustomScale
         );
       } else if (placement === 'left-side' || placement === 'right-side') {
         const sidePrintInches =
-          widthInches <= 6.5 ? widthInches : sizeSpec.sidePanelWidthInches;
+          safeWidthInches <= 6.5 ? safeWidthInches : sizeSpec.sidePanelWidthInches;
         const refScale = (sidePrintInches / 4.75) * (22.0 / effectiveChestInches);
         const baseNorm = zone.fixedWidthNorm ?? 0.26;
         drawW = Math.round(
-          baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale)) * customScale
+          baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale)) * safeCustomScale
         );
       } else {
-        drawW = Math.round(widthInches * zone.scaleFactor * pxPerInch * customScale);
+        drawW = Math.round(safeWidthInches * zone.scaleFactor * pxPerInch * safeCustomScale);
       }
     } else if (zone.fixedWidthNorm) {
-      drawW = Math.round(zone.fixedWidthNorm * w * customScale);
+      drawW = Math.round(zone.fixedWidthNorm * w * safeCustomScale);
     } else {
-      drawW = Math.round(widthInches * zone.scaleFactor * pxPerInch * customScale);
+      drawW = Math.round(safeWidthInches * zone.scaleFactor * pxPerInch * safeCustomScale);
     }
 
     // Allow slightly broader interactive scaling in modal while keeping prints safely on garment
-    const maxW = Math.round(Math.min(0.84, zone.maxWidth * Math.max(1, customScale) * 1.15) * w * scaleX);
-    const maxH = Math.round(Math.min(0.78, zone.maxHeight * Math.max(1, customScale) * 1.15) * h * scaleY);
+    const maxW = Math.round(Math.min(0.84, zone.maxWidth * Math.max(1, safeCustomScale) * 1.15) * w * scaleX);
+    const maxH = Math.round(Math.min(0.78, zone.maxHeight * Math.max(1, safeCustomScale) * 1.15) * h * scaleY);
     drawW = Math.max(32, Math.min(maxW, drawW));
-    let drawH = Math.round(drawW / aspect);
+    let drawH = Math.max(1, Math.round(drawW / aspect));
     if (drawH > maxH) {
-      drawH = maxH;
+      drawH = Math.max(1, maxH);
       drawW = Math.max(24, Math.round(drawH * aspect));
     }
 
@@ -1356,48 +1411,52 @@ export function renderApparelMockupCanvas(params: {
 
     // Apply restrained cotton fold lighting modulation when unrotated
     if (fabricBlend && Math.abs(totalRotationDeg) < 0.5) {
-      const px = Math.max(0, Math.min(w - 1, drawX));
-      const py = Math.max(0, Math.min(h - 1, drawY));
-      const pw = Math.max(1, Math.min(drawW, w - px));
-      const ph = Math.max(1, Math.min(drawH, h - py));
+      const ix0 = Math.max(0, drawX);
+      const iy0 = Math.max(0, drawY);
+      const ix1 = Math.min(w, drawX + drawW);
+      const iy1 = Math.min(h, drawY + drawH);
+      const pw = ix1 - ix0;
+      const ph = iy1 - iy0;
 
-      const shirtPatch = ctx.getImageData(px, py, pw, ph);
-      const tImg = tctx.getImageData(0, 0, drawW, drawH);
-      const td = tImg.data;
-      const sd = shirtPatch.data;
+      if (pw > 0 && ph > 0) {
+        const shirtPatch = ctx.getImageData(ix0, iy0, pw, ph);
+        const tImg = tctx.getImageData(0, 0, drawW, drawH);
+        const td = tImg.data;
+        const sd = shirtPatch.data;
 
-      let sumLum = 0;
-      const patchPixels = pw * ph;
-      for (let i = 0; i < patchPixels; i++) {
-        const o = i * 4;
-        sumLum += 0.299 * sd[o] + 0.587 * sd[o + 1] + 0.114 * sd[o + 2];
-      }
-      const meanLum = Math.max(12, sumLum / Math.max(1, patchPixels));
-      const sxOffset = drawX < 0 ? -drawX : 0;
-      const syOffset = drawY < 0 ? -drawY : 0;
-
-      for (let y = 0; y < ph; y++) {
-        for (let x = 0; x < pw; x++) {
-          const tx = x + sxOffset;
-          const ty = y + syOffset;
-          if (tx < 0 || tx >= drawW || ty < 0 || ty >= drawH) continue;
-          const to = (ty * drawW + tx) * 4;
-          if (td[to + 3] === 0) continue;
-
-          const so = (y * pw + x) * 4;
-          const sLum = 0.299 * sd[so] + 0.587 * sd[so + 1] + 0.114 * sd[so + 2];
-          const rel = sLum / meanLum;
-          const lightingFactor =
-            variation === 'white'
-              ? 0.9 + 0.11 * Math.max(0.75, Math.min(1.12, rel))
-              : 0.91 + 0.1 * Math.max(0.65, Math.min(1.22, rel));
-
-          td[to] = Math.max(0, Math.min(255, Math.round(td[to] * lightingFactor)));
-          td[to + 1] = Math.max(0, Math.min(255, Math.round(td[to + 1] * lightingFactor)));
-          td[to + 2] = Math.max(0, Math.min(255, Math.round(td[to + 2] * lightingFactor)));
+        let sumLum = 0;
+        const patchPixels = pw * ph;
+        for (let i = 0; i < patchPixels; i++) {
+          const o = i * 4;
+          sumLum += 0.299 * sd[o] + 0.587 * sd[o + 1] + 0.114 * sd[o + 2];
         }
+        const meanLum = Math.max(12, sumLum / Math.max(1, patchPixels));
+        const sxOffset = ix0 - drawX;
+        const syOffset = iy0 - drawY;
+
+        for (let y = 0; y < ph; y++) {
+          for (let x = 0; x < pw; x++) {
+            const tx = x + sxOffset;
+            const ty = y + syOffset;
+            if (tx < 0 || tx >= drawW || ty < 0 || ty >= drawH) continue;
+            const to = (ty * drawW + tx) * 4;
+            if (td[to + 3] === 0) continue;
+
+            const so = (y * pw + x) * 4;
+            const sLum = 0.299 * sd[so] + 0.587 * sd[so + 1] + 0.114 * sd[so + 2];
+            const rel = sLum / meanLum;
+            const lightingFactor =
+              variation === 'white'
+                ? 0.9 + 0.11 * Math.max(0.75, Math.min(1.12, rel))
+                : 0.91 + 0.1 * Math.max(0.65, Math.min(1.22, rel));
+
+            td[to] = Math.max(0, Math.min(255, Math.round(td[to] * lightingFactor)));
+            td[to + 1] = Math.max(0, Math.min(255, Math.round(td[to + 1] * lightingFactor)));
+            td[to + 2] = Math.max(0, Math.min(255, Math.round(td[to + 2] * lightingFactor)));
+          }
+        }
+        tctx.putImageData(tImg, 0, 0);
       }
-      tctx.putImageData(tImg, 0, 0);
     }
 
     ctx.save();

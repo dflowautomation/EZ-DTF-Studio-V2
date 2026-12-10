@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   Download,
   Eye,
@@ -64,6 +64,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'halftone' | 'layers'>('halftone');
   const [expandedLayerId, setExpandedLayerId] = useState<string | null>(null);
+  const lpiId = useId();
+  const ventilationId = useId();
+  const thresholdId = useId();
 
   // Photoshop-style display: topmost composited layer appears at the top of the list
   const displayLayers = [...layers].reverse();
@@ -152,11 +155,14 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               </button>
             </div>
 
-            <div className={settings.enabled ? 'space-y-4' : 'space-y-4 opacity-45 pointer-events-none'}>
+            <div
+              inert={!settings.enabled ? true : undefined}
+              className={settings.enabled ? 'space-y-4' : 'space-y-4 opacity-45 pointer-events-none'}
+            >
               {/* LPI Frequency */}
               <div>
                 <div className="flex items-center justify-between text-xs mb-1.5">
-                  <label htmlFor="slider-lpi" className="text-[var(--text-secondary)]">
+                  <label htmlFor={lpiId} className="text-[var(--text-secondary)]">
                     Screen Frequency
                   </label>
                   <span className="font-mono-tabular text-[var(--text-primary)]">
@@ -164,8 +170,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   </span>
                 </div>
                 <input
-                  id="slider-lpi"
+                  id={lpiId}
                   type="range"
+                  disabled={!settings.enabled}
                   min={24}
                   max={54}
                   step={1}
@@ -182,7 +189,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               {/* Softness Ventilation */}
               <div>
                 <div className="flex items-center justify-between text-xs mb-1.5">
-                  <label htmlFor="slider-ventilation" className="text-[var(--text-secondary)]">
+                  <label htmlFor={ventilationId} className="text-[var(--text-secondary)]">
                     Soft-Hand Ventilation
                   </label>
                   <span className="font-mono-tabular text-[var(--text-primary)]">
@@ -190,8 +197,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   </span>
                 </div>
                 <input
-                  id="slider-ventilation"
+                  id={ventilationId}
                   type="range"
+                  disabled={!settings.enabled}
                   min={12}
                   max={55}
                   step={1}
@@ -210,7 +218,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               {/* Darkness Threshold */}
               <div>
                 <div className="flex items-center justify-between text-xs mb-1.5">
-                  <label htmlFor="slider-threshold" className="text-[var(--text-secondary)]">
+                  <label htmlFor={thresholdId} className="text-[var(--text-secondary)]">
                     Darkness Threshold
                   </label>
                   <span className="font-mono-tabular text-[var(--text-primary)]">
@@ -218,8 +226,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   </span>
                 </div>
                 <input
-                  id="slider-threshold"
+                  id={thresholdId}
                   type="range"
+                  disabled={!settings.enabled}
                   min={35}
                   max={85}
                   step={1}
@@ -451,6 +460,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                           </div>
                           <input
                             type="range"
+                            aria-label={`${layer.name} opacity`}
                             min={0}
                             max={100}
                             step={5}

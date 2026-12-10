@@ -484,6 +484,91 @@ export function removeOuterPixels(src: HTMLCanvasElement, chokePx = 1): HTMLCanv
   return out;
 }
 
+function paintBrushStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: EraserStroke,
+  w: number,
+  h: number,
+  color: string,
+  allowSoft: boolean
+): void {
+  if (stroke.points.length === 0) return;
+  const radius = Math.max(2, (stroke.sizePx / 600) * Math.max(w, h) * 0.5);
+
+  if (allowSoft && stroke.brushType === 'soft') {
+    const stepPx = Math.max(1, radius * 0.35);
+    const stampSoft = (px: number, py: number) => {
+      const grad = ctx.createRadialGradient(px, py, radius * 0.2, px, py, radius);
+      grad.addColorStop(0, color);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    for (let i = 0; i < stroke.points.length; i++) {
+      const x0 = stroke.points[i].x * w;
+      const y0 = stroke.points[i].y * h;
+      if (i === 0) {
+        stampSoft(x0, y0);
+        continue;
+      }
+      const pxPrev = stroke.points[i - 1].x * w;
+      const pyPrev = stroke.points[i - 1].y * h;
+      const dist = Math.hypot(x0 - pxPrev, y0 - pyPrev);
+      const steps = Math.max(1, Math.ceil(dist / stepPx));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        stampSoft(pxPrev + (x0 - pxPrev) * t, pyPrev + (y0 - pyPrev) * t);
+      }
+    }
+    return;
+  }
+
+  if (stroke.brushType === 'square') {
+    ctx.fillStyle = color;
+    const stepPx = Math.max(1, radius * 0.4);
+    for (let i = 0; i < stroke.points.length; i++) {
+      const x0 = stroke.points[i].x * w;
+      const y0 = stroke.points[i].y * h;
+      if (i === 0) {
+        ctx.fillRect(x0 - radius, y0 - radius, radius * 2, radius * 2);
+        continue;
+      }
+      const pxPrev = stroke.points[i - 1].x * w;
+      const pyPrev = stroke.points[i - 1].y * h;
+      const dist = Math.hypot(x0 - pxPrev, y0 - pyPrev);
+      const steps = Math.max(1, Math.ceil(dist / stepPx));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const sx = pxPrev + (x0 - pxPrev) * t;
+        const sy = pyPrev + (y0 - pyPrev) * t;
+        ctx.fillRect(sx - radius, sy - radius, radius * 2, radius * 2);
+      }
+    }
+    return;
+  }
+
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = radius * 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  stroke.points.forEach((pt, idx) => {
+    const px = pt.x * w;
+    const py = pt.y * h;
+    if (idx === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  if (stroke.points.length === 1) {
+    ctx.arc(stroke.points[0].x * w, stroke.points[0].y * h, radius, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.stroke();
+  }
+}
+
 /** 4. Eraser (Delete Design | Delete Halftones | Delete Border/Distress) */
 export function applyEraserStrokes(
   src: HTMLCanvasElement,
@@ -500,44 +585,7 @@ export function applyEraserStrokes(
     ctx.save();
     ctx.globalCompositeOperation = 'destination-out';
     for (const stroke of strokes) {
-      const radius = Math.max(2, (stroke.sizePx / 600) * Math.max(w, h) * 0.5);
-      if (stroke.brushType === 'soft') {
-        for (const pt of stroke.points) {
-          const px = pt.x * w;
-          const py = pt.y * h;
-          const grad = ctx.createRadialGradient(px, py, radius * 0.25, px, py, radius);
-          grad.addColorStop(0, 'rgba(0,0,0,1)');
-          grad.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(px, py, radius, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      } else if (stroke.brushType === 'square') {
-        ctx.fillStyle = 'rgba(0,0,0,1)';
-        for (const pt of stroke.points) {
-          ctx.fillRect(pt.x * w - radius, pt.y * h - radius, radius * 2, radius * 2);
-        }
-      } else {
-        ctx.strokeStyle = 'rgba(0,0,0,1)';
-        ctx.fillStyle = 'rgba(0,0,0,1)';
-        ctx.lineWidth = radius * 2;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        stroke.points.forEach((pt, idx) => {
-          const px = pt.x * w;
-          const py = pt.y * h;
-          if (idx === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        });
-        if (stroke.points.length === 1) {
-          ctx.arc(stroke.points[0].x * w, stroke.points[0].y * h, radius, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.stroke();
-        }
-      }
+      paintBrushStroke(ctx, stroke, w, h, 'rgba(0,0,0,1)', true);
     }
     ctx.restore();
     return out;
@@ -546,26 +594,8 @@ export function applyEraserStrokes(
   // Selective erase: paint stroke mask first, then erase only halftone dots or border pixels inside mask
   const maskCanvas = makeCanvas(w, h);
   const mctx = maskCanvas.getContext('2d', { willReadFrequently: true })!;
-  mctx.strokeStyle = '#ffffff';
-  mctx.fillStyle = '#ffffff';
-  mctx.lineCap = 'round';
-  mctx.lineJoin = 'round';
   for (const stroke of strokes) {
-    const radius = Math.max(2, (stroke.sizePx / 600) * Math.max(w, h) * 0.5);
-    mctx.lineWidth = radius * 2;
-    mctx.beginPath();
-    stroke.points.forEach((pt, idx) => {
-      const px = pt.x * w;
-      const py = pt.y * h;
-      if (idx === 0) mctx.moveTo(px, py);
-      else mctx.lineTo(px, py);
-    });
-    if (stroke.points.length === 1) {
-      mctx.arc(stroke.points[0].x * w, stroke.points[0].y * h, radius, 0, Math.PI * 2);
-      mctx.fill();
-    } else {
-      mctx.stroke();
-    }
+    paintBrushStroke(mctx, stroke, w, h, '#ffffff', false);
   }
 
   const maskData = mctx.getImageData(0, 0, w, h).data;
@@ -574,9 +604,15 @@ export function applyEraserStrokes(
   const alphaOrig = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) alphaOrig[i] = d[i * 4 + 3];
 
-  for (let y = 1; y < h - 1; y++) {
+  const alphaAt = (cx: number, cy: number): number => {
+    const x = Math.max(0, Math.min(w - 1, cx));
+    const y = Math.max(0, Math.min(h - 1, cy));
+    return alphaOrig[y * w + x];
+  };
+
+  for (let y = 0; y < h; y++) {
     const row = y * w;
-    for (let x = 1; x < w - 1; x++) {
+    for (let x = 0; x < w; x++) {
       const idx = row + x;
       if (maskData[idx * 4] < 128 || alphaOrig[idx] === 0) continue;
 
@@ -598,14 +634,14 @@ export function applyEraserStrokes(
       } else {
         // 'border': distress/chip edge pixels near transparent boundary
         const nearEdge =
-          alphaOrig[idx - 1] < 20 ||
-          alphaOrig[idx + 1] < 20 ||
-          alphaOrig[idx - w] < 20 ||
-          alphaOrig[idx + w] < 20 ||
-          alphaOrig[idx - 2] < 20 ||
-          alphaOrig[idx + 2] < 20 ||
-          alphaOrig[idx - w * 2] < 20 ||
-          alphaOrig[idx + w * 2] < 20;
+          alphaAt(x - 1, y) < 20 ||
+          alphaAt(x + 1, y) < 20 ||
+          alphaAt(x, y - 1) < 20 ||
+          alphaAt(x, y + 1) < 20 ||
+          alphaAt(x - 2, y) < 20 ||
+          alphaAt(x + 2, y) < 20 ||
+          alphaAt(x, y - 2) < 20 ||
+          alphaAt(x, y + 2) < 20;
         if (nearEdge) {
           d[idx * 4 + 3] = 0;
         }
@@ -675,10 +711,10 @@ export function manualCropCanvas(
   src: HTMLCanvasElement,
   rect: { x: number; y: number; w: number; h: number }
 ): HTMLCanvasElement {
-  const sx = Math.max(0, Math.round(rect.x * src.width));
-  const sy = Math.max(0, Math.round(rect.y * src.height));
-  const sw = Math.max(8, Math.min(src.width - sx, Math.round(rect.w * src.width)));
-  const sh = Math.max(8, Math.min(src.height - sy, Math.round(rect.h * src.height)));
+  const sx = Math.max(0, Math.min(Math.max(0, src.width - 1), Math.round(rect.x * src.width)));
+  const sy = Math.max(0, Math.min(Math.max(0, src.height - 1), Math.round(rect.y * src.height)));
+  const sw = Math.max(1, Math.min(src.width - sx, Math.round(rect.w * src.width)));
+  const sh = Math.max(1, Math.min(src.height - sy, Math.round(rect.h * src.height)));
   const out = makeCanvas(sw, sh);
   out.getContext('2d')!.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
   return out;
@@ -694,12 +730,13 @@ export function addMarginCanvas(src: HTMLCanvasElement, marginPct = 8): HTMLCanv
 
 /** 6. Brighten Design (White-point levels shift 255 -> 255 - amount) */
 export function applyBrighten(src: HTMLCanvasElement, amount: number): HTMLCanvasElement {
-  if (amount <= 0) return cloneCanvas(src);
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  if (safeAmount <= 0) return cloneCanvas(src);
   const out = cloneCanvas(src);
   const ctx = out.getContext('2d', { willReadFrequently: true })!;
   const img = ctx.getImageData(0, 0, out.width, out.height);
   const d = img.data;
-  const whitePoint = Math.max(120, 255 - amount);
+  const whitePoint = Math.max(120, 255 - safeAmount);
   const scale = 255 / whitePoint;
 
   for (let i = 0; i < d.length; i += 4) {
@@ -723,8 +760,10 @@ export function applySaturationContrast(
   const ctx = out.getContext('2d', { willReadFrequently: true })!;
   const img = ctx.getImageData(0, 0, out.width, out.height);
   const d = img.data;
-  const sat = blackAndWhite ? 0 : Math.max(0, saturationPct) / 100;
-  const cVal = Math.max(-100, Math.min(100, contrast)) * 2.55;
+  const safeSat = Number.isFinite(saturationPct) ? saturationPct : 100;
+  const safeContrast = Number.isFinite(contrast) ? contrast : 0;
+  const sat = blackAndWhite ? 0 : Math.max(0, safeSat) / 100;
+  const cVal = Math.max(-100, Math.min(100, safeContrast)) * 2.55;
   const factor = (259 * (cVal + 255)) / (255 * (259 - cVal));
 
   for (let i = 0; i < d.length; i += 4) {
@@ -820,14 +859,19 @@ export function applyLevels(
   const d = img.data;
 
   const lut = new Uint8Array(256);
-  const span = Math.max(1, inWhite - inBlack);
-  const invGamma = 1 / Math.max(0.1, Math.min(9.99, inGamma));
-  const outSpan = outWhite - outBlack;
+  const sInBlack = Number.isFinite(inBlack) ? Math.max(0, Math.min(253, inBlack)) : 0;
+  const sInWhite = Number.isFinite(inWhite) ? Math.max(sInBlack + 1, Math.min(255, inWhite)) : 255;
+  const sInGamma = Number.isFinite(inGamma) ? Math.max(0.1, Math.min(9.99, inGamma)) : 1;
+  const sOutBlack = Number.isFinite(outBlack) ? Math.max(0, Math.min(254, outBlack)) : 0;
+  const sOutWhite = Number.isFinite(outWhite) ? Math.max(sOutBlack + 1, Math.min(255, outWhite)) : 255;
+  const span = Math.max(1, sInWhite - sInBlack);
+  const invGamma = 1 / sInGamma;
+  const outSpan = sOutWhite - sOutBlack;
 
   for (let i = 0; i < 256; i++) {
-    const norm = Math.max(0, Math.min(1, (i - inBlack) / span));
+    const norm = Math.max(0, Math.min(1, (i - sInBlack) / span));
     const gammaMapped = Math.pow(norm, invGamma);
-    lut[i] = Math.max(0, Math.min(255, Math.round(outBlack + gammaMapped * outSpan)));
+    lut[i] = Math.max(0, Math.min(255, Math.round(sOutBlack + gammaMapped * outSpan)));
   }
 
   for (let i = 0; i < d.length; i += 4) {
@@ -1084,17 +1128,33 @@ export function removeStrayIslands(
   const out = cloneCanvas(src);
   const w = out.width;
   const h = out.height;
+  const detScale = Math.min(1, 900 / Math.max(w, h));
+  const detW = Math.max(1, Math.round(w * detScale));
+  const detH = Math.max(1, Math.round(h * detScale));
   const ctx = out.getContext('2d', { willReadFrequently: true })!;
   ctx.save();
   ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000000';
   for (const isl of islands) {
     if (!removeIds.has(isl.id)) continue;
-    const x = Math.max(0, Math.floor(isl.minX * w) - 1);
-    const y = Math.max(0, Math.floor(isl.minY * h) - 1);
-    const rw = Math.max(2, Math.ceil((isl.maxX - isl.minX) * w) + 2);
-    const rh = Math.max(2, Math.ceil((isl.maxY - isl.minY) * h) + 2);
-    ctx.fillRect(x, y, rw, rh);
+    if (isl.pixels && isl.pixels.length > 0) {
+      for (let k = 0; k < isl.pixels.length; k++) {
+        const pIdx = isl.pixels[k];
+        const dx = pIdx % detW;
+        const dy = (pIdx - dx) / detW;
+        const x0 = Math.max(0, Math.floor((dx / detW) * w));
+        const y0 = Math.max(0, Math.floor((dy / detH) * h));
+        const x1 = Math.min(w, Math.ceil(((dx + 1) / detW) * w));
+        const y1 = Math.min(h, Math.ceil(((dy + 1) / detH) * h));
+        ctx.fillRect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+      }
+    } else {
+      const x = Math.max(0, Math.floor(isl.minX * w) - 1);
+      const y = Math.max(0, Math.floor(isl.minY * h) - 1);
+      const rw = Math.max(1, Math.ceil((isl.maxX - isl.minX) * w) + 2);
+      const rh = Math.max(1, Math.ceil((isl.maxY - isl.minY) * h) + 2);
+      ctx.fillRect(x, y, rw, rh);
+    }
   }
   ctx.restore();
   return out;
@@ -1109,25 +1169,31 @@ export function applyDefringe(src: HTMLCanvasElement, tolerancePct: number): HTM
   const ctx = out.getContext('2d', { willReadFrequently: true })!;
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
-  const orig = new Uint8ClampedArray(d);
 
   const alphaCutoff = Math.min(250, Math.round(40 + (tolerancePct / 200) * 195));
   const passes = tolerancePct > 120 ? 2 : 1;
 
   for (let pass = 0; pass < passes; pass++) {
-    for (let y = 1; y < h - 1; y++) {
+    const snap = new Uint8ClampedArray(d);
+    const snapAlphaAt = (cx: number, cy: number): number => {
+      const x = Math.max(0, Math.min(w - 1, cx));
+      const y = Math.max(0, Math.min(h - 1, cy));
+      return snap[(y * w + x) * 4 + 3];
+    };
+
+    for (let y = 0; y < h; y++) {
       const row = y * w;
-      for (let x = 1; x < w - 1; x++) {
+      for (let x = 0; x < w; x++) {
         const idx = row + x;
         const o = idx * 4;
-        const a = d[o + 3];
+        const a = snap[o + 3];
         if (a === 0) continue;
 
         const touchesTrans =
-          d[(idx - 1) * 4 + 3] < 24 ||
-          d[(idx + 1) * 4 + 3] < 24 ||
-          d[(idx - w) * 4 + 3] < 24 ||
-          d[(idx + w) * 4 + 3] < 24;
+          snapAlphaAt(x - 1, y) < 24 ||
+          snapAlphaAt(x + 1, y) < 24 ||
+          snapAlphaAt(x, y - 1) < 24 ||
+          snapAlphaAt(x, y + 1) < 24;
 
         if (a < alphaCutoff) {
           d[o + 3] = 0;
@@ -1147,19 +1213,19 @@ export function applyDefringe(src: HTMLCanvasElement, tolerancePct: number): HTM
               const nx = x + dx;
               if (nx < 0 || nx >= w) continue;
               const no = (ny * w + nx) * 4;
-              if (orig[no + 3] >= 250) {
-                rSum += orig[no];
-                gSum += orig[no + 1];
-                bSum += orig[no + 2];
+              if (snap[no + 3] >= 250) {
+                rSum += snap[no];
+                gSum += snap[no + 1];
+                bSum += snap[no + 2];
                 cnt++;
               }
             }
           }
           if (cnt > 0) {
             const blend = Math.min(1, tolerancePct / 120);
-            d[o] = Math.round(d[o] * (1 - blend) + (rSum / cnt) * blend);
-            d[o + 1] = Math.round(d[o + 1] * (1 - blend) + (gSum / cnt) * blend);
-            d[o + 2] = Math.round(d[o + 2] * (1 - blend) + (bSum / cnt) * blend);
+            d[o] = Math.round(snap[o] * (1 - blend) + (rSum / cnt) * blend);
+            d[o + 1] = Math.round(snap[o + 1] * (1 - blend) + (gSum / cnt) * blend);
+            d[o + 2] = Math.round(snap[o + 2] * (1 - blend) + (bSum / cnt) * blend);
           }
         }
       }
@@ -1296,27 +1362,81 @@ export function applySmoothEdge(
   const ctx = out.getContext('2d', { willReadFrequently: true })!;
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
+  const orig = new Uint8ClampedArray(d);
 
-  // Build smoothed alpha via canvas filter on alpha-only buffer
+  // Build pure alpha-mask source (zero RGB on transparent pixels to prevent erased background halo bleed)
+  const alphaSrcCanvas = makeCanvas(w, h);
+  const asctx = alphaSrcCanvas.getContext('2d', { willReadFrequently: true })!;
+  const alphaSrcImg = asctx.createImageData(w, h);
+  const asd = alphaSrcImg.data;
+  for (let i = 0; i < w * h; i++) {
+    const o = i * 4;
+    const a = orig[o + 3];
+    if (a > 0) {
+      asd[o] = 255;
+      asd[o + 1] = 255;
+      asd[o + 2] = 255;
+      asd[o + 3] = a;
+    }
+  }
+  asctx.putImageData(alphaSrcImg, 0, 0);
+
   const alphaCanvas = makeCanvas(w, h);
   const actx = alphaCanvas.getContext('2d', { willReadFrequently: true })!;
   actx.filter = `blur(${Math.max(0.8, r * 0.65)}px)`;
-  actx.drawImage(src, 0, 0);
+  actx.drawImage(alphaSrcCanvas, 0, 0);
   const blurred = actx.getImageData(0, 0, w, h).data;
 
-  for (let i = 0; i < w * h; i++) {
-    if (mask && !mask[i]) continue;
-    const o = i * 4;
-    const ba = blurred[o + 3];
-    if (ba >= 126) {
-      d[o + 3] = 255;
-      if (d[o + 3] > 0 && d[o] === 0 && d[o + 1] === 0 && d[o + 2] === 0 && blurred[o + 3] > 0) {
-        d[o] = blurred[o];
-        d[o + 1] = blurred[o + 1];
-        d[o + 2] = blurred[o + 2];
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      if (mask && !mask[i]) continue;
+      const o = i * 4;
+      const ba = blurred[o + 3];
+      if (ba >= 126) {
+        if (orig[o + 3] === 0) {
+          // Fill RGB from nearby opaque neighbors instead of resurrecting stale transparent RGB
+          let rSum = 0;
+          let gSum = 0;
+          let bSum = 0;
+          let cnt = 0;
+          const searchR = Math.min(4, Math.max(2, Math.ceil(r * 0.5)));
+          for (let dy = -searchR; dy <= searchR; dy++) {
+            const ny = y + dy;
+            if (ny < 0 || ny >= h) continue;
+            for (let dx = -searchR; dx <= searchR; dx++) {
+              const nx = x + dx;
+              if (nx < 0 || nx >= w) continue;
+              const no = (ny * w + nx) * 4;
+              if (orig[no + 3] > 20) {
+                rSum += orig[no];
+                gSum += orig[no + 1];
+                bSum += orig[no + 2];
+                cnt++;
+              }
+            }
+          }
+          if (cnt > 0) {
+            d[o] = Math.round(rSum / cnt);
+            d[o + 1] = Math.round(gSum / cnt);
+            d[o + 2] = Math.round(bSum / cnt);
+            d[o + 3] = 255;
+          } else {
+            d[o] = 0;
+            d[o + 1] = 0;
+            d[o + 2] = 0;
+            d[o + 3] = 0;
+          }
+        } else {
+          d[o + 3] = 255;
+        }
+      } else {
+        d[o] = 0;
+        d[o + 1] = 0;
+        d[o + 2] = 0;
+        d[o + 3] = 0;
       }
-    } else {
-      d[o + 3] = 0;
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -1488,15 +1608,20 @@ export function applyVisualEffect(
     const d = dstImg.data;
     const strength = 1.2 + norm * 2.2;
 
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
+    const sampleLum = (sx: number, sy: number) => {
+      const cx = Math.max(0, Math.min(w - 1, sx));
+      const cy = Math.max(0, Math.min(h - 1, sy));
+      const so = (cy * w + cx) * 4;
+      return 0.299 * s[so] + 0.587 * s[so + 1] + 0.114 * s[so + 2];
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
         const idx = y * w + x;
         const o = idx * 4;
         if (s[o + 3] < 20) continue;
-        const tl = ((y - 1) * w + (x - 1)) * 4;
-        const br = ((y + 1) * w + (x + 1)) * 4;
-        const l1 = 0.299 * s[tl] + 0.587 * s[tl + 1] + 0.114 * s[tl + 2];
-        const l2 = 0.299 * s[br] + 0.587 * s[br + 1] + 0.114 * s[br + 2];
+        const l1 = sampleLum(x - 1, y - 1);
+        const l2 = sampleLum(x + 1, y + 1);
         const v = Math.max(0, Math.min(255, Math.round(138 + (l2 - l1) * strength)));
         d[o] = Math.round(v * 0.96);
         d[o + 1] = Math.round(v * 0.96);
@@ -1632,7 +1757,7 @@ export function applyVisualEffect(
     const tctx = tint.getContext('2d')!;
     tctx.drawImage(src, 0, 0);
     tctx.globalCompositeOperation = 'source-in';
-    tctx.fillStyle = accentHex === '#F59E0B' ? '#FFFFFF' : accentHex;
+    tctx.fillStyle = accentHex;
     tctx.fillRect(0, 0, w, h);
 
     // Stamp around circular perimeter
@@ -1749,13 +1874,15 @@ export function applyVisualEffect(
   const thresh = Math.max(18, 95 - norm * 65);
 
   const lumAt = (x: number, y: number) => {
-    const o = (y * w + x) * 4;
+    const cx = Math.max(0, Math.min(w - 1, x));
+    const cy = Math.max(0, Math.min(h - 1, y));
+    const o = (cy * w + cx) * 4;
     if (s[o + 3] < 20) return 255;
     return 0.299 * s[o] + 0.587 * s[o + 1] + 0.114 * s[o + 2];
   };
 
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
       const o = (y * w + x) * 4;
       if (s[o + 3] < 20) continue;
       const gx =
