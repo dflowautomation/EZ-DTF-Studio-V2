@@ -369,53 +369,78 @@ async function callOpenRouterChat(params: {
     headers['HTTP-Referer'] = siteUrl;
   }
 
-  const body: Record<string, unknown> = {
-    model: params.model,
-    messages: [
-      {
-        role: 'user',
-        content: params.contentParts,
-      },
-    ],
-  };
-  if (params.modalities) {
-    body.modalities = params.modalities;
-  }
-  if (params.imageSize) {
-    body.image_config = { image_size: params.imageSize };
-  }
+  const sizeAttempts: Array<'1K' | '2K' | '4K' | undefined> =
+    params.imageSize === '4K'
+      ? ['4K', '2K', undefined]
+      : params.imageSize === '2K'
+        ? ['2K', undefined]
+        : params.imageSize === '1K'
+          ? ['1K', undefined]
+          : [undefined];
 
-  const combinedSignal = AbortSignal.any([params.signal, AbortSignal.timeout(300_000)]);
-  const resp = await fetch(OPENROUTER_CHAT_URL, {
-    method: 'POST',
-    headers,
-    signal: combinedSignal,
-    body: JSON.stringify(body),
-  });
-
-  if (!resp.ok) {
-    let upstreamMessage = `OpenRouter returned HTTP ${resp.status}`;
-    try {
-      const errText = await resp.text();
-      if (errText) {
-        const parsed = JSON.parse(errText) as { error?: { message?: string } };
-        if (parsed?.error?.message) {
-          upstreamMessage = parsed.error.message;
-        }
-      }
-    } catch {
-      // Ignore parse failures on non-JSON error responses
+  for (let i = 0; i < sizeAttempts.length; i++) {
+    const sizeAttempt = sizeAttempts[i];
+    const body: Record<string, unknown> = {
+      model: params.model,
+      messages: [
+        {
+          role: 'user',
+          content: params.contentParts,
+        },
+      ],
+    };
+    if (params.modalities) {
+      body.modalities = params.modalities;
     }
-    throw new UpstreamAiError(resp.status, upstreamMessage);
+    if (sizeAttempt) {
+      body.image_config = { image_size: sizeAttempt };
+    }
+
+    const combinedSignal = AbortSignal.any([params.signal, AbortSignal.timeout(300_000)]);
+    const resp = await fetch(OPENROUTER_CHAT_URL, {
+      method: 'POST',
+      headers,
+      signal: combinedSignal,
+      body: JSON.stringify(body),
+    });
+
+    if (!resp.ok) {
+      let upstreamMessage = `OpenRouter returned HTTP ${resp.status}`;
+      try {
+        const errText = await resp.text();
+        if (errText) {
+          const parsed = JSON.parse(errText) as { error?: { message?: string } };
+          if (parsed?.error?.message) {
+            upstreamMessage = parsed.error.message;
+          }
+        }
+      } catch {
+        // Ignore parse failures on non-JSON error responses
+      }
+      if (
+        resp.status === 400 &&
+        sizeAttempt !== undefined &&
+        i < sizeAttempts.length - 1 &&
+        /image_size|image_config/i.test(upstreamMessage)
+      ) {
+        console.warn(
+          `[OpenRouter] Model "${params.model}" rejected image_size "${sizeAttempt}"; falling back to ${sizeAttempts[i + 1] ?? 'model default'}.`
+        );
+        continue;
+      }
+      throw new UpstreamAiError(resp.status, upstreamMessage);
+    }
+
+    const json = (await resp.json()) as OpenRouterChatResponse;
+    if (json.error) {
+      const code = typeof json.error.code === 'number' ? json.error.code : 502;
+      throw new UpstreamAiError(code, json.error.message || 'OpenRouter API error.');
+    }
+
+    return extractOpenRouterParts(json);
   }
 
-  const json = (await resp.json()) as OpenRouterChatResponse;
-  if (json.error) {
-    const code = typeof json.error.code === 'number' ? json.error.code : 502;
-    throw new UpstreamAiError(code, json.error.message || 'OpenRouter API error.');
-  }
-
-  return extractOpenRouterParts(json);
+  throw new UpstreamAiError(500, 'OpenRouter request failed after image_size fallback.');
 }
 
 function getUpstreamErrorStatus(err: unknown): number | null {
@@ -456,6 +481,10 @@ function sendAiError(res: Response, err: unknown, fallback: string) {
   const upstreamStatus = getUpstreamErrorStatus(err);
   if (upstreamStatus === 400) {
     res.status(400).json({ error: 'The AI service rejected the request inputs.' });
+    return;
+  }
+  if (upstreamStatus === 403 && /limit exceeded|credit|quota/i.test(msg)) {
+    res.status(402).json({ error: 'AI API key spend limit exceeded. Increase or clear the key limit in your provider dashboard.' });
     return;
   }
   if (upstreamStatus === 401 || upstreamStatus === 403) {
