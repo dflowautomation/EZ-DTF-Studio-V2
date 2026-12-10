@@ -466,6 +466,14 @@ function sendAiError(res: Response, err: unknown, fallback: string) {
     res.status(402).json({ error: 'AI service account has insufficient credits or quota.' });
     return;
   }
+  if (upstreamStatus === 404) {
+    res.status(404).json({
+      error: /modalit/i.test(msg)
+        ? `Configured model "${getOpenRouterImageModel()}" does not support image output. Set OPENROUTER_IMAGE_MODEL in .env to an image-output model (e.g., google/gemini-3.1-flash-lite-image, google/gemini-2.5-flash-image, or google/gemini-nano-banana-3).`
+        : 'Configured AI model or endpoint was not found. Check your model ID in .env.',
+    });
+    return;
+  }
   if (upstreamStatus === 429) {
     res.status(429).json({ error: 'AI service rate limit reached. Please wait a moment and retry.' });
     return;
@@ -874,8 +882,7 @@ async function startServer() {
 
       const provider = requireAiProvider();
       if (provider === 'openrouter') {
-        const customVectorModel = process.env.OPENROUTER_VECTOR_MODEL?.trim();
-        const model = customVectorModel || getOpenRouterVectorModel();
+        const model = getOpenRouterVectorModel();
         const vectorPrompt =
           vectorizerMode === 'premium'
             ? 'Convert this apparel artwork into a clean, razor-sharp, layered vector graphic. Output a complete, self-contained `<svg xmlns="http://www.w3.org/2000/svg" ...>...</svg>` with crisp color shapes, smooth Bezier paths, and accurate typography ready for DTF printing (no scripts or external links).'
@@ -886,7 +893,6 @@ async function startServer() {
             { type: 'image_url', image_url: { url: toDataUrl(baseImg) } },
             { type: 'text', text: vectorPrompt },
           ],
-          modalities: customVectorModel ? undefined : ['image', 'text'],
           signal: controller.signal,
         });
         if (controller.signal.aborted || res.writableEnded) return;
