@@ -26,7 +26,7 @@ const AI_RATE_MAX_REQUESTS = 20;
 const AI_MAX_CONCURRENT = 4;
 
 const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const DEFAULT_OPENROUTER_IMAGE_MODEL = 'google/gemini-2.5-flash-image';
+const DEFAULT_OPENROUTER_IMAGE_MODEL = 'openrouter/free';
 
 type AiProvider = 'openrouter' | 'gemini';
 
@@ -220,11 +220,11 @@ type OpenRouterContentPart =
 type OpenRouterImageEntry =
   | string
   | {
-      type?: string;
-      url?: string;
-      b64_json?: string;
-      image_url?: string | { url?: string };
-    };
+    type?: string;
+    url?: string;
+    b64_json?: string;
+    image_url?: string | { url?: string };
+  };
 
 type OpenRouterResponseContentItem = {
   type?: string;
