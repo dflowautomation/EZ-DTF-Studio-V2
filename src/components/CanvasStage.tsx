@@ -1,0 +1,1377 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, FileStack, Search } from 'lucide-react';
+import { rgbToHex } from '../dtf/prepEngine';
+import {
+  CANVAS_BG_SWATCHES,
+  type PrepInteractiveState,
+} from '../dtf/prepStateTypes';
+import {
+  formatDims,
+  formatLength,
+  type CanvasBgPreset,
+  type DesignKind,
+  type DtfRenderResult,
+  type GarmentVariation,
+  type HalftoneSettings,
+  type MeasurementUnit,
+  type SurfacePreviewMode,
+  type WorkspaceTab,
+} from '../dtf/types';
+
+interface CanvasStageProps {
+  workspaceTab: WorkspaceTab;
+  designName: string;
+  designKind: DesignKind;
+  variation: GarmentVariation;
+  surfaceMode: SurfacePreviewMode;
+  onChangeSurfaceMode: (mode: SurfacePreviewMode) => void;
+  settings: HalftoneSettings;
+  activeResult: DtfRenderResult | null;
+  whiteResult: DtfRenderResult | null;
+  blackResult: DtfRenderResult | null;
+  unit: MeasurementUnit;
+  isRendering: boolean;
+  onExportVariationPng: (v: GarmentVariation) => void;
+  onExportVariationPsd: (v: GarmentVariation) => void;
+  exportingLabel: string | null;
+  // Left-panel prep integration
+  canvasBgPreset: CanvasBgPreset;
+  canvasBgCustomHex: string;
+  prepBaseCanvas: HTMLCanvasElement | null;
+  prepInteractive: PrepInteractiveState;
+  onPatchPrepInteractive: (patch: Partial<PrepInteractiveState>) => void;
+  onPickCanvasColor: (picked: {
+    hex: string;
+    rgb: [number, number, number];
+    seed: { x: number; y: number };
+  }) => void;
+}
+
+const ZOOM_LEVELS = [
+  { id: 'fit', label: 'Fit', value: 1 },
+  { id: '150', label: '150%', value: 1.5 },
+  { id: '250', label: '250%', value: 2.5 },
+  { id: '400', label: '400%', value: 4.0 },
+] as const;
+
+/** Draws an offscreen source canvas cleanly onto a visible React canvas element. */
+const CanvasMirror: React.FC<{
+  source: HTMLCanvasElement | null;
+  className?: string;
+  pixelated?: boolean;
+}> = ({ source, className = '', pixelated = false }) => {
+  const ref = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const dest = ref.current;
+    if (!dest || !source) return;
+    if (dest.width !== source.width || dest.height !== source.height) {
+      dest.width = source.width;
+      dest.height = source.height;
+    }
+    const ctx = dest.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, dest.width, dest.height);
+    ctx.imageSmoothingEnabled = !pixelated;
+    ctx.drawImage(source, 0, 0);
+  }, [source, pixelated]);
+
+  return (
+    <canvas
+      ref={ref}
+      className={className}
+      style={pixelated ? { imageRendering: 'pixelated' } : undefined}
+    />
+  );
+};
+
+function getSurfaceClass(
+  surfaceMode: SurfacePreviewMode,
+  variation: GarmentVariation
+): string {
+  if (surfaceMode === 'transparency') return 'bg-transparency-grid';
+  if (surfaceMode === 'underbase') return 'bg-[#090B10]';
+  if (surfaceMode === 'original') return 'bg-white';
+  return variation === 'white' ? 'bg-shirt-white' : 'bg-shirt-black';
+}
+
+function getSourceForMode(
+  result: DtfRenderResult | null,
+  surfaceMode: SurfacePreviewMode
+): HTMLCanvasElement | null {
+  if (!result) return null;
+  if (surfaceMode === 'underbase') return result.underbaseCanvas;
+  if (surfaceMode === 'original') return result.croppedOriginalCanvas;
+  return result.compositeCanvas;
+}
+
+function samplePixelRgb(
+  canvas: HTMLCanvasElement | null,
+  nx: number,
+  ny: number
+): [number, number, number] | null {
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  const x = Math.max(0, Math.min(canvas.width - 1, Math.round(nx * (canvas.width - 1))));
+  const y = Math.max(0, Math.min(canvas.height - 1, Math.round(ny * (canvas.height - 1))));
+  const px = ctx.getImageData(x, y, 1, 1).data;
+  if (px[3] < 5) return null;
+  return [px[0], px[1], px[2]];
+}
+
+export const CanvasStage: React.FC<CanvasStageProps> = ({
+  workspaceTab,
+  designName,
+  designKind,
+  variation,
+  surfaceMode,
+  onChangeSurfaceMode,
+  settings,
+  activeResult,
+  whiteResult,
+  blackResult,
+  unit,
+  isRendering,
+  onExportVariationPng,
+  onExportVariationPsd,
+  exportingLabel,
+  canvasBgPreset,
+  canvasBgCustomHex,
+  prepBaseCanvas,
+  prepInteractive,
+  onPatchPrepInteractive,
+  onPickCanvasColor,
+}) => {
+  const [zoom, setZoom] = useState<number>(1);
+  const [loupeEnabled, setLoupeEnabled] = useState<boolean>(false);
+  const [hoverNorm, setHoverNorm] = useState<{ x: number; y: number } | null>(null);
+  const [loupeTarget, setLoupeTarget] = useState<{ x: number; y: number }>({
+    x: 0.42,
+    y: 0.56,
+  });
+  const [loupeVariation, setLoupeVariation] = useState<GarmentVariation>(variation);
+  const [loupeSurface, setLoupeSurface] = useState<'garment' | 'transparency'>('garment');
+  const [loupeZoom, setLoupeZoom] = useState<number>(5);
+
+  // Local pointer-drag state for interactive tools
+  const dragModeRef = useRef<
+    | null
+    | { type: 'eraser' }
+    | { type: 'recolor' }
+    | { type: 'select-box'; startX: number; startY: number; shape: 'rectangle' | 'circle' }
+    | { type: 'select-lasso'; points: Array<{ x: number; y: number }> }
+    | { type: 'move-element'; startX: number; startY: number; origDx: number; origDy: number }
+    | { type: 'drag-mark'; markId: string }
+    | { type: 'crop'; handle: 'move' | 'nw' | 'ne' | 'sw' | 'se'; startX: number; startY: number; orig: { x: number; y: number; w: number; h: number } }
+  >(null);
+
+  const inlineLoupeCanvasRef = useRef<HTMLCanvasElement>(null);
+  const macroLoupeCanvasRef = useRef<HTMLCanvasElement>(null);
+  const artFrameRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (designKind === 'typographic-graphic') {
+      setLoupeTarget({ x: 0.41, y: 0.54 });
+    } else {
+      setLoupeTarget({ x: 0.34, y: 0.49 });
+    }
+  }, [designKind]);
+
+  useEffect(() => {
+    setLoupeVariation(variation);
+  }, [variation]);
+
+  // Render inline floating 4x circular magnifier loupe
+  useEffect(() => {
+    if (!loupeEnabled || !hoverNorm || !activeResult) return;
+    const dest = inlineLoupeCanvasRef.current;
+    const src = getSourceForMode(activeResult, surfaceMode);
+    if (!dest || !src) return;
+
+    const ctx = dest.getContext('2d');
+    if (!ctx) return;
+    const size = 180;
+    dest.width = size;
+    dest.height = size;
+    ctx.clearRect(0, 0, size, size);
+
+    const sampleSize = Math.round(Math.min(src.width, src.height) * 0.14);
+    const sx = Math.max(
+      0,
+      Math.min(src.width - sampleSize, Math.round(hoverNorm.x * src.width - sampleSize / 2))
+    );
+    const sy = Math.max(
+      0,
+      Math.min(src.height - sampleSize, Math.round(hoverNorm.y * src.height - sampleSize / 2))
+    );
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(src, sx, sy, sampleSize, sampleSize, 0, 0, size, size);
+  }, [loupeEnabled, hoverNorm, activeResult, surfaceMode]);
+
+  // Render dedicated Halftone Loupe Macro Inspector canvas
+  useEffect(() => {
+    if (workspaceTab !== 'loupe') return;
+    const result = loupeVariation === 'white' ? whiteResult : blackResult;
+    const dest = macroLoupeCanvasRef.current;
+    if (!result || !dest) return;
+
+    const src = result.compositeCanvas;
+    const ctx = dest.getContext('2d');
+    if (!ctx) return;
+    const size = 560;
+    dest.width = size;
+    dest.height = size;
+    ctx.clearRect(0, 0, size, size);
+
+    const sampleSpan = Math.max(40, Math.round(Math.min(src.width, src.height) / loupeZoom));
+    const sx = Math.max(
+      0,
+      Math.min(src.width - sampleSpan, Math.round(loupeTarget.x * src.width - sampleSpan / 2))
+    );
+    const sy = Math.max(
+      0,
+      Math.min(src.height - sampleSpan, Math.round(loupeTarget.y * src.height - sampleSpan / 2))
+    );
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(src, sx, sy, sampleSpan, sampleSpan, 0, 0, size, size);
+  }, [workspaceTab, loupeVariation, whiteResult, blackResult, loupeTarget, loupeZoom]);
+
+  const getNormCoords = (e: React.PointerEvent | React.MouseEvent, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    return { x, y };
+  };
+
+  const isSelectionToolActive =
+    (prepInteractive.activeTool === 'ai-edit' ||
+      prepInteractive.activeTool === 'ai-vector' ||
+      prepInteractive.activeTool === 'cleanup-edges' ||
+      prepInteractive.activeTool === 'smooth-edge' ||
+      prepInteractive.activeTool === 'move-element') &&
+    prepInteractive.selectionMode !== 'entire';
+
+  const handleArtPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = artFrameRef.current;
+    if (!el || !prepInteractive.activeTool) return;
+    const pt = getNormCoords(e, el);
+
+    // 1. Click color picker (Remove By Color / Recolor Eyedropper / Recolor By Click)
+    if (prepInteractive.clickPickPurpose !== 'none') {
+      const sampleTarget = prepBaseCanvas ?? getSourceForMode(activeResult, surfaceMode);
+      const rgb = samplePixelRgb(sampleTarget, pt.x, pt.y) ?? [255, 255, 255];
+      onPickCanvasColor({
+        hex: rgbToHex(rgb[0], rgb[1], rgb[2]),
+        rgb,
+        seed: pt,
+      });
+      return;
+    }
+
+    // 2. Eraser drawing
+    if (prepInteractive.eraserActive) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragModeRef.current = { type: 'eraser' };
+      onPatchPrepInteractive({
+        eraserStrokes: [
+          ...prepInteractive.eraserStrokes,
+          {
+            points: [pt],
+            sizePx: prepInteractive.eraserSizePx,
+            brushType: prepInteractive.eraserBrushType,
+          },
+        ],
+      });
+      return;
+    }
+
+    // 3. Recolor brush drawing
+    if (prepInteractive.recolorBrushActive) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragModeRef.current = { type: 'recolor' };
+      onPatchPrepInteractive({
+        recolorStrokes: [
+          ...prepInteractive.recolorStrokes,
+          {
+            points: [pt],
+            sizePx: prepInteractive.recolorBrushSizePx,
+            color: prepInteractive.recolorBrushColor,
+            mode: prepInteractive.recolorBrushMode,
+          },
+        ],
+      });
+      return;
+    }
+
+    // 4. Stray pixel island toggle on click
+    if (prepInteractive.activeTool === 'stray-pixels' && prepInteractive.strayIslands.length > 0) {
+      let bestId: number | null = null;
+      let bestDist = 0.045;
+      for (const isl of prepInteractive.strayIslands) {
+        const d = Math.hypot(isl.cx - pt.x, isl.cy - pt.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestId = isl.id;
+        }
+      }
+      if (bestId !== null) {
+        const next = new Set(prepInteractive.strayRemoveIds);
+        if (next.has(bestId)) next.delete(bestId);
+        else next.add(bestId);
+        onPatchPrepInteractive({ strayRemoveIds: next });
+      }
+      return;
+    }
+
+    // 5. Move Element: if region already exists, drag to reposition it
+    if (prepInteractive.activeTool === 'move-element' && prepInteractive.selectionRegion) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragModeRef.current = {
+        type: 'move-element',
+        startX: pt.x,
+        startY: pt.y,
+        origDx: prepInteractive.moveOffset.dx,
+        origDy: prepInteractive.moveOffset.dy,
+      };
+      return;
+    }
+
+    // 6. Region selection (Rectangle / Circle / Custom Lasso / Polygon / By Click)
+    if (isSelectionToolActive) {
+      const mode = prepInteractive.selectionMode;
+      if (mode === 'rectangle' || mode === 'circle') {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragModeRef.current = {
+          type: 'select-box',
+          startX: pt.x,
+          startY: pt.y,
+          shape: mode,
+        };
+        onPatchPrepInteractive({
+          selectionRegion: { mode, rect: { x: pt.x, y: pt.y, w: 0.01, h: 0.01 } },
+        });
+      } else if (mode === 'custom') {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragModeRef.current = { type: 'select-lasso', points: [pt] };
+        onPatchPrepInteractive({
+          selectionRegion: { mode: 'custom', points: [pt] },
+        });
+      } else if (mode === 'polygon') {
+        const existingPts =
+          prepInteractive.selectionRegion?.mode === 'polygon'
+            ? prepInteractive.selectionRegion.points ?? []
+            : [];
+        onPatchPrepInteractive({
+          selectionRegion: { mode: 'polygon', points: [...existingPts, pt] },
+        });
+      } else if (mode === 'click') {
+        onPatchPrepInteractive({
+          selectionRegion: {
+            mode: 'click',
+            clickSeed: { x: pt.x, y: pt.y, tolerance: 38 },
+          },
+        });
+      }
+    }
+  };
+
+  const handleArtPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = artFrameRef.current;
+    if (!el) return;
+    const pt = getNormCoords(e, el);
+    setHoverNorm(pt);
+
+    // Live Levels RGB hover inspector
+    if (prepInteractive.activeTool === 'levels') {
+      const before = samplePixelRgb(prepBaseCanvas, pt.x, pt.y);
+      const after = samplePixelRgb(prepInteractive.previewCanvas ?? prepBaseCanvas, pt.x, pt.y);
+      onPatchPrepInteractive({ levelsHoverRgb: { before, after } });
+    }
+
+    const drag = dragModeRef.current;
+    if (!drag) return;
+
+    if (drag.type === 'eraser') {
+      const strokes = prepInteractive.eraserStrokes;
+      if (strokes.length === 0) return;
+      const last = strokes[strokes.length - 1];
+      const updated = [
+        ...strokes.slice(0, -1),
+        { ...last, points: [...last.points, pt] },
+      ];
+      onPatchPrepInteractive({ eraserStrokes: updated });
+      return;
+    }
+
+    if (drag.type === 'recolor') {
+      const strokes = prepInteractive.recolorStrokes;
+      if (strokes.length === 0) return;
+      const last = strokes[strokes.length - 1];
+      const updated = [
+        ...strokes.slice(0, -1),
+        { ...last, points: [...last.points, pt] },
+      ];
+      onPatchPrepInteractive({ recolorStrokes: updated });
+      return;
+    }
+
+    if (drag.type === 'select-box') {
+      const x = Math.min(drag.startX, pt.x);
+      const y = Math.min(drag.startY, pt.y);
+      const w = Math.max(0.02, Math.abs(pt.x - drag.startX));
+      const h = Math.max(0.02, Math.abs(pt.y - drag.startY));
+      onPatchPrepInteractive({
+        selectionRegion: { mode: drag.shape, rect: { x, y, w, h } },
+      });
+      return;
+    }
+
+    if (drag.type === 'select-lasso') {
+      drag.points.push(pt);
+      onPatchPrepInteractive({
+        selectionRegion: { mode: 'custom', points: [...drag.points] },
+      });
+      return;
+    }
+
+    if (drag.type === 'move-element') {
+      onPatchPrepInteractive({
+        moveOffset: {
+          dx: drag.origDx + (pt.x - drag.startX),
+          dy: drag.origDy + (pt.y - drag.startY),
+        },
+      });
+      return;
+    }
+
+    if (drag.type === 'drag-mark') {
+      onPatchPrepInteractive({
+        marks: prepInteractive.marks.map((m) =>
+          m.id === drag.markId ? { ...m, x: pt.x, y: pt.y } : m
+        ),
+      });
+      return;
+    }
+
+    if (drag.type === 'crop') {
+      const dx = pt.x - drag.startX;
+      const dy = pt.y - drag.startY;
+      const o = drag.orig;
+      let { x, y, w, h } = o;
+      if (drag.handle === 'move') {
+        x = Math.max(0, Math.min(1 - w, o.x + dx));
+        y = Math.max(0, Math.min(1 - h, o.y + dy));
+      } else if (drag.handle === 'nw') {
+        x = Math.max(0, Math.min(o.x + o.w - 0.08, o.x + dx));
+        y = Math.max(0, Math.min(o.y + o.h - 0.08, o.y + dy));
+        w = o.x + o.w - x;
+        h = o.y + o.h - y;
+      } else if (drag.handle === 'ne') {
+        y = Math.max(0, Math.min(o.y + o.h - 0.08, o.y + dy));
+        w = Math.max(0.08, Math.min(1 - o.x, o.w + dx));
+        h = o.y + o.h - y;
+      } else if (drag.handle === 'sw') {
+        x = Math.max(0, Math.min(o.x + o.w - 0.08, o.x + dx));
+        w = o.x + o.w - x;
+        h = Math.max(0.08, Math.min(1 - o.y, o.h + dy));
+      } else if (drag.handle === 'se') {
+        w = Math.max(0.08, Math.min(1 - o.x, o.w + dx));
+        h = Math.max(0.08, Math.min(1 - o.y, o.h + dy));
+      }
+      onPatchPrepInteractive({ cropRect: { x, y, w, h } });
+    }
+  };
+
+  const handleArtPointerUp = () => {
+    dragModeRef.current = null;
+  };
+
+  const handleMacroReticleMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.type === 'pointerdown') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } else if (e.buttons !== 1 && e.pointerType === 'mouse') {
+      return;
+    } else if (!e.currentTarget.hasPointerCapture(e.pointerId) && e.pointerType !== 'mouse') {
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const y = Math.max(0.05, Math.min(0.95, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    setLoupeTarget({ x, y });
+  };
+
+  // =========================================================================
+  // VIEW 1: SIDE-BY-SIDE COMPARISON (WHITE SHIRT vs BLACK SHIRT)
+  // =========================================================================
+  if (workspaceTab === 'compare') {
+    const compareSurface =
+      surfaceMode === 'transparency' || surfaceMode === 'underbase'
+        ? surfaceMode
+        : 'garment';
+
+    return (
+      <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 overflow-y-auto lg:overflow-hidden">
+        <div className="min-h-12 py-2 px-3 sm:px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex flex-wrap items-center justify-between gap-2 sm:gap-4 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <span className="text-xs font-medium text-[var(--text-primary)] truncate">
+              {designName}
+            </span>
+            <span className="text-[var(--text-faint)] hidden sm:inline" aria-hidden="true">
+              /
+            </span>
+            <span className="text-xs text-[var(--text-muted)] whitespace-nowrap hidden sm:inline">
+              White & Black Shirt Side-by-Side
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 bg-[var(--bg-app)] rounded-md border border-[var(--border-subtle)] overflow-x-auto no-scrollbar max-w-full">
+            {(
+              [
+                {
+                  id: 'garment',
+                  label: 'Garment Preview',
+                  tip: 'Preview both transfers directly over simulated shirt fabric',
+                },
+                {
+                  id: 'transparency',
+                  label: 'Transparency Grid',
+                  tip: 'Inspect exact alpha cutout and transparent fabric knockouts',
+                },
+                {
+                  id: 'underbase',
+                  label: 'Underbase Map',
+                  tip: 'Inspect where white underbase ink fires on the DTF film',
+                },
+              ] as Array<{ id: SurfacePreviewMode; label: string; tip: string }>
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                data-tooltip={m.tip}
+                onClick={() => onChangeSurfaceMode(m.id)}
+                className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${
+                  compareSurface === m.id
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="p-3 sm:p-6 lg:flex-1 lg:overflow-auto">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 xl:h-full xl:min-h-[520px] max-w-[1400px] mx-auto">
+            {(
+              [
+                {
+                  key: 'white' as GarmentVariation,
+                  title: 'White Shirt Variation',
+                  result: whiteResult,
+                  subtitle: 'Transparent highlights · Breathable dark halftone',
+                },
+                {
+                  key: 'black' as GarmentVariation,
+                  title: 'Black Shirt Variation',
+                  result: blackResult,
+                  subtitle: 'Dark-fabric contrast adapted · Soft-hand halftone',
+                },
+              ] as const
+            ).map((panel) => (
+              <div
+                key={panel.key}
+                className="flex flex-col border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-card)] overflow-hidden"
+              >
+                <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[var(--text-primary)]">
+                      {panel.title}
+                    </div>
+                    <div className="text-xs text-[var(--text-muted)] mt-0.5">
+                      {panel.subtitle}
+                    </div>
+                  </div>
+                  {panel.result && (
+                    <div className="sm:text-right font-mono-tabular text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+                      <div>
+                        {panel.result.metrics.totalInkPercent.toFixed(1)}% ink ·{' '}
+                        {panel.result.metrics.openFabricPercent.toFixed(0)}% open
+                      </div>
+                      <div>{panel.result.layers.length} preserved layers</div>
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className={`flex-1 flex items-center justify-center p-4 sm:p-6 min-h-[240px] sm:min-h-[340px] ${getSurfaceClass(
+                    compareSurface,
+                    panel.key
+                  )}`}
+                >
+                  {panel.result ? (
+                    <CanvasMirror
+                      source={getSourceForMode(panel.result, compareSurface)}
+                      className="max-w-full max-h-[340px] sm:max-h-[420px] object-contain"
+                    />
+                  ) : (
+                    <div className="text-xs text-neutral-400">Rendering proof...</div>
+                  )}
+                </div>
+
+                <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+                  <div className="text-xs font-mono-tabular text-[var(--text-muted)]">
+                    {panel.result
+                      ? `${panel.result.metrics.exportWidthPx} × ${panel.result.metrics.exportHeightPx} px · 300 DPI`
+                      : '300 DPI'}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(exportingLabel)}
+                      data-tooltip={`Export ${panel.title} as a layered 300 DPI PSD`}
+                      onClick={() => onExportVariationPsd(panel.key)}
+                      className="px-3 py-1.5 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                    >
+                      <FileStack className="w-3.5 h-3.5" />
+                      <span>PSD</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(exportingLabel)}
+                      data-tooltip={`Download ${panel.title} as a print-ready 300 DPI PNG`}
+                      onClick={() => onExportVariationPng(panel.key)}
+                      className="px-3 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-medium text-white inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>300 DPI PNG</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // =========================================================================
+  // VIEW 2: DEDICATED HALFTONE MACRO LOUPE INSPECTOR
+  // =========================================================================
+  if (workspaceTab === 'loupe') {
+    const loupeResult = loupeVariation === 'white' ? whiteResult : blackResult;
+    const reticleFraction = 100 / loupeZoom;
+
+    return (
+      <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 overflow-y-auto lg:overflow-hidden">
+        <div className="min-h-12 py-2 px-3 sm:px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <span className="text-xs font-medium text-[var(--text-primary)] whitespace-nowrap">
+              Halftone Dot Inspector
+            </span>
+            <span className="text-[var(--text-faint)]" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-xs font-mono-tabular text-[var(--text-muted)] whitespace-nowrap">
+              {settings.lpi} LPI · {settings.angle}° · {settings.dotShape} dots
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
+            <div className="flex items-center gap-1 p-1 bg-[var(--bg-app)] rounded-md border border-[var(--border-subtle)]">
+              <button
+                type="button"
+                data-tooltip="Inspect halftone dots prepared for white shirts"
+                onClick={() => setLoupeVariation('white')}
+                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${
+                  loupeVariation === 'white'
+                    ? 'bg-[#2563EB] text-white font-medium'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                White Shirt
+              </button>
+              <button
+                type="button"
+                data-tooltip="Inspect halftone dots prepared for black shirts"
+                onClick={() => setLoupeVariation('black')}
+                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${
+                  loupeVariation === 'black'
+                    ? 'bg-[#2563EB] text-white font-medium'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Black Shirt
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-[var(--bg-app)] rounded-md border border-[var(--border-subtle)]">
+              <button
+                type="button"
+                data-tooltip="Show dots over simulated shirt fabric"
+                onClick={() => setLoupeSurface('garment')}
+                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${
+                  loupeSurface === 'garment'
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Fabric
+              </button>
+              <button
+                type="button"
+                data-tooltip="Show dots over a transparency checkerboard grid"
+                onClick={() => setLoupeSurface('transparency')}
+                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${
+                  loupeSurface === 'transparency'
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Transparency
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-[var(--bg-app)] rounded-md border border-[var(--border-subtle)]">
+              {[3, 5, 8].map((z) => (
+                <button
+                  key={z}
+                  type="button"
+                  data-tooltip={`Magnify inspected region to ${z}× zoom`}
+                  onClick={() => setLoupeZoom(z)}
+                  className={`px-2 py-1 rounded text-xs font-mono-tabular cursor-pointer ${
+                    loupeZoom === z
+                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {z}×
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="p-3 sm:p-6 lg:flex-1 lg:overflow-auto">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 max-w-[1280px] mx-auto items-stretch">
+            <div className="flex flex-col border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-card)] overflow-hidden">
+              <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--text-primary)]">
+                  Tap or drag to inspect dark areas
+                </span>
+                <span className="text-[11px] font-mono-tabular text-[var(--text-muted)]">
+                  X {Math.round(loupeTarget.x * 100)}% · Y {Math.round(loupeTarget.y * 100)}%
+                </span>
+              </div>
+              <div
+                className={`flex-1 flex items-center justify-center p-4 sm:p-6 min-h-[260px] sm:min-h-[380px] ${getSurfaceClass(
+                  loupeSurface,
+                  loupeVariation
+                )}`}
+              >
+                {loupeResult && (
+                  <div
+                    onPointerDown={handleMacroReticleMove}
+                    onPointerMove={handleMacroReticleMove}
+                    className="relative inline-block cursor-crosshair select-none touch-none"
+                  >
+                    <CanvasMirror
+                      source={loupeResult.compositeCanvas}
+                      className="max-w-full max-h-[320px] sm:max-h-[430px] block object-contain"
+                    />
+                    <div
+                      className="absolute border-2 border-[#3B82F6] bg-[#3B82F6]/10 pointer-events-none"
+                      style={{
+                        width: `${reticleFraction}%`,
+                        height: `${reticleFraction}%`,
+                        left: `${Math.max(
+                          0,
+                          Math.min(100 - reticleFraction, loupeTarget.x * 100 - reticleFraction / 2)
+                        )}%`,
+                        top: `${Math.max(
+                          0,
+                          Math.min(100 - reticleFraction, loupeTarget.y * 100 - reticleFraction / 2)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-card)] overflow-hidden">
+              <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--text-primary)]">
+                  {loupeZoom}× Macro Dot Structure ({loupeVariation === 'white' ? 'White Shirt' : 'Black Shirt'})
+                </span>
+                <span className="text-[11px] font-mono-tabular text-[var(--text-muted)]">
+                  {settings.hardAlphaDTF ? 'Hard 1-bit DTF Alpha' : 'Soft Alpha'}
+                </span>
+              </div>
+              <div
+                className={`flex-1 flex items-center justify-center p-4 sm:p-6 min-h-[260px] sm:min-h-[380px] ${getSurfaceClass(
+                  loupeSurface,
+                  loupeVariation
+                )}`}
+              >
+                <canvas
+                  ref={macroLoupeCanvasRef}
+                  className="w-full max-w-[360px] sm:max-w-[440px] aspect-square border border-black/20 rounded-md"
+                  style={{ imageRendering: 'pixelated' }}
+                />
+              </div>
+              <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-subbar)] text-xs text-[var(--text-muted)]">
+                Open gaps let cotton fabric breathe directly through dark fills, preventing heavy rubbery DTF plastisol feel while keeping crisp solid edges.
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // =========================================================================
+  // VIEW 3: PRIMARY SINGLE-VARIATION STUDIO WORKSPACE (+ LIVE PREP OVERLAYS)
+  // =========================================================================
+  const customBgSwatch = CANVAS_BG_SWATCHES.find((s) => s.id === canvasBgPreset);
+  let proofBedBgClass = getSurfaceClass(surfaceMode, variation);
+  let proofBedBgStyle: React.CSSProperties | undefined;
+
+  if (surfaceMode === 'garment') {
+    if (canvasBgPreset === 'transparency') {
+      proofBedBgClass = 'bg-transparency-grid';
+    } else if (canvasBgPreset === 'custom') {
+      proofBedBgClass = '';
+      proofBedBgStyle = { backgroundColor: canvasBgCustomHex };
+    } else if (customBgSwatch?.hex) {
+      proofBedBgClass = '';
+      proofBedBgStyle = { backgroundColor: customBgSwatch.hex };
+    }
+  }
+
+  const baseDisplayCanvas = getSourceForMode(activeResult, surfaceMode);
+  const displayCanvas =
+    prepInteractive.activeTool && prepInteractive.previewCanvas && !prepInteractive.compareOriginal
+      ? prepInteractive.previewCanvas
+      : prepInteractive.activeTool && prepInteractive.compareOriginal && prepBaseCanvas
+      ? prepBaseCanvas
+      : baseDisplayCanvas;
+
+  const isLightProofBg =
+    surfaceMode === 'transparency' ||
+    surfaceMode === 'original' ||
+    (surfaceMode === 'garment' && (canvasBgPreset === 'white' || canvasBgPreset === 'gold'));
+
+  const activeCursorClass =
+    loupeEnabled
+      ? 'cursor-none'
+      : prepInteractive.clickPickPurpose !== 'none'
+      ? 'cursor-crosshair'
+      : prepInteractive.eraserActive || prepInteractive.recolorBrushActive
+      ? 'cursor-crosshair'
+      : isSelectionToolActive
+      ? prepInteractive.activeTool === 'move-element' && prepInteractive.selectionRegion
+        ? 'cursor-move'
+        : 'cursor-crosshair'
+      : 'cursor-default';
+
+  return (
+    <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 overflow-y-auto lg:overflow-hidden">
+      {/* Compact Responsive Stage Toolbar */}
+      <div className="min-h-12 py-2 px-3 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-1 p-1 bg-[var(--bg-app)] rounded-md border border-[var(--border-subtle)] overflow-x-auto no-scrollbar max-w-full">
+          {(
+            [
+              {
+                id: 'garment',
+                label: 'Garment',
+                tip: 'Preview artwork on simulated cotton fabric or selected background swatch',
+              },
+              {
+                id: 'transparency',
+                label: 'Transparency',
+                tip: 'Check transparent background and knockout areas',
+              },
+              {
+                id: 'underbase',
+                label: 'Underbase Map',
+                tip: 'Inspect the white DTF ink underbase coverage mask',
+              },
+              {
+                id: 'original',
+                label: 'Original',
+                tip: 'View the unprocessed uploaded source artwork',
+              },
+            ] as Array<{ id: SurfacePreviewMode; label: string; tip: string }>
+          ).map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              data-tooltip={mode.tip}
+              onClick={() => onChangeSurfaceMode(mode.id)}
+              className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${
+                surfaceMode === mode.id
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 overflow-x-auto no-scrollbar max-w-full">
+          <div className="flex items-center gap-0.5 p-1 bg-[var(--bg-app)] rounded-md border border-[var(--border-subtle)]">
+            {ZOOM_LEVELS.map((z) => (
+              <button
+                key={z.id}
+                type="button"
+                data-tooltip={
+                  z.id === 'fit'
+                    ? 'Fit the full transfer proof inside the canvas'
+                    : `Zoom proof canvas to ${z.label} magnification`
+                }
+                onClick={() => setZoom(z.value)}
+                className={`px-2 py-1 rounded text-xs font-mono-tabular transition-colors whitespace-nowrap cursor-pointer ${
+                  zoom === z.value
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {z.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            data-tooltip={
+              loupeEnabled
+                ? 'Turn off the floating 4× halftone magnifier'
+                : 'Hover over artwork to inspect halftone dots at 4× zoom'
+            }
+            onClick={() => setLoupeEnabled((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              loupeEnabled
+                ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span>Loupe</span>
+          </button>
+        </div>
+
+        <div className="hidden xl:flex items-center gap-2 text-xs font-mono-tabular text-[var(--text-muted)] whitespace-nowrap shrink-0">
+          {activeResult ? (
+            <>
+              <span>
+                {formatDims(
+                  activeResult.metrics.widthInches,
+                  activeResult.metrics.heightInches,
+                  unit
+                )}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {activeResult.metrics.exportWidthPx}×{activeResult.metrics.exportHeightPx} px
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="text-[var(--text-primary)]">300 DPI</span>
+            </>
+          ) : (
+            <span>Preparing 300 DPI proof...</span>
+          )}
+        </div>
+      </div>
+
+      {/* Main Inspection Viewport */}
+      <div className="flex-1 lg:overflow-auto flex items-center justify-center p-3 sm:p-6 relative">
+        <div
+          className={`relative rounded-xl border border-[var(--border-strong)] overflow-hidden transition-colors duration-200 flex items-center justify-center ${
+            zoom === 1
+              ? 'w-full max-w-[760px] min-h-[260px] sm:min-h-[360px] lg:min-h-[460px] px-3 pt-12 pb-5 sm:px-9 sm:pt-11 sm:pb-9'
+              : 'px-9 pt-11 pb-9'
+          } ${proofBedBgClass}`}
+          style={{
+            ...proofBedBgStyle,
+            ...(zoom === 1
+              ? {}
+              : {
+                  minWidth: `${Math.round(720 * zoom)}px`,
+                  minHeight: `${Math.round(500 * zoom)}px`,
+                }),
+          }}
+        >
+          {/* Subtle Print Dimension Ruler Header inside Proof Bed */}
+          {activeResult && (
+            <div
+              className={`absolute top-2.5 left-3 right-3 sm:top-3 sm:left-4 sm:right-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10px] sm:text-[11px] font-mono-tabular pointer-events-none select-none ${
+                isLightProofBg ? 'text-neutral-700' : 'text-neutral-300'
+              }`}
+            >
+              <span className="truncate">
+                {prepInteractive.activeTool
+                  ? prepInteractive.compareOriginal
+                    ? 'Comparing Original Artwork'
+                    : 'Live Prep Tool Preview'
+                  : variation === 'white'
+                  ? 'White Shirt Transfer'
+                  : 'Black Shirt Transfer'}{' '}
+                ·{' '}
+                {surfaceMode === 'underbase'
+                  ? 'White Underbase Coverage'
+                  : surfaceMode === 'transparency'
+                  ? 'Alpha Transparency Proof'
+                  : surfaceMode === 'original'
+                  ? 'Original Uploaded Source'
+                  : 'Cotton Garment Proof'}
+              </span>
+              <span className="whitespace-nowrap">
+                {formatLength(activeResult.metrics.widthInches, unit)} W ×{' '}
+                {formatLength(activeResult.metrics.heightInches, unit)} H @ 300 DPI
+              </span>
+            </div>
+          )}
+
+          {/* Rendered Transfer Artwork + Interactive Overlays */}
+          <div
+            ref={artFrameRef}
+            onPointerDown={handleArtPointerDown}
+            onPointerMove={handleArtPointerMove}
+            onPointerUp={handleArtPointerUp}
+            onPointerCancel={handleArtPointerUp}
+            onMouseLeave={() => setHoverNorm(null)}
+            className={`relative inline-flex items-center justify-center max-w-full select-none touch-none ${activeCursorClass}`}
+            style={
+              displayCanvas
+                ? zoom === 1
+                  ? undefined
+                  : {
+                      width: `${Math.round(Math.min(640, displayCanvas.width) * zoom)}px`,
+                    }
+                : undefined
+            }
+          >
+            {displayCanvas ? (
+              <CanvasMirror
+                source={displayCanvas}
+                pixelated={zoom >= 2.5}
+                className={
+                  zoom === 1
+                    ? 'block max-w-full max-h-[380px] sm:max-h-[420px] lg:max-h-[calc(100dvh-230px)] w-auto h-auto object-contain'
+                    : 'block w-full h-auto'
+                }
+              />
+            ) : (
+              <div className="w-full max-w-[460px] min-h-[220px] sm:min-h-[300px] px-4 text-center flex items-center justify-center text-xs text-neutral-400">
+                {isRendering
+                  ? 'Separating layers and generating halftone screen...'
+                  : 'Upload an artwork file to preview your DTF transfer'}
+              </div>
+            )}
+
+            {/* OVERLAY 1: Manual Crop Box */}
+            {prepInteractive.cropActive && displayCanvas && (
+              <div className="absolute inset-0 pointer-events-none">
+                <div
+                  className="absolute border-2 border-[#38BDF8] shadow-[0_0_0_9999px_rgba(0,0,0,0.48)] pointer-events-auto cursor-move"
+                  style={{
+                    left: `${prepInteractive.cropRect.x * 100}%`,
+                    top: `${prepInteractive.cropRect.y * 100}%`,
+                    width: `${prepInteractive.cropRect.w * 100}%`,
+                    height: `${prepInteractive.cropRect.h * 100}%`,
+                  }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    const el = artFrameRef.current;
+                    if (!el) return;
+                    el.setPointerCapture(e.pointerId);
+                    const pt = getNormCoords(e, el);
+                    dragModeRef.current = {
+                      type: 'crop',
+                      handle: 'move',
+                      startX: pt.x,
+                      startY: pt.y,
+                      orig: { ...prepInteractive.cropRect },
+                    };
+                  }}
+                >
+                  {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                    <div
+                      key={corner}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        const el = artFrameRef.current;
+                        if (!el) return;
+                        el.setPointerCapture(e.pointerId);
+                        const pt = getNormCoords(e, el);
+                        dragModeRef.current = {
+                          type: 'crop',
+                          handle: corner,
+                          startX: pt.x,
+                          startY: pt.y,
+                          orig: { ...prepInteractive.cropRect },
+                        };
+                      }}
+                      className={`absolute w-3.5 h-3.5 bg-white border-2 border-[#2563EB] rounded-xs ${
+                        corner === 'nw'
+                          ? '-top-2 -left-2 cursor-nwse-resize'
+                          : corner === 'ne'
+                          ? '-top-2 -right-2 cursor-nesw-resize'
+                          : corner === 'sw'
+                          ? '-bottom-2 -left-2 cursor-nesw-resize'
+                          : '-bottom-2 -right-2 cursor-nwse-resize'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* OVERLAY 2: Selection Regions (Rectangle / Circle / Custom / Polygon / Click) */}
+            {prepInteractive.selectionRegion && (
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full pointer-events-none"
+              >
+                {prepInteractive.selectionRegion.mode === 'rectangle' &&
+                  prepInteractive.selectionRegion.rect && (
+                    <rect
+                      x={
+                        (prepInteractive.selectionRegion.rect.x +
+                          (prepInteractive.activeTool === 'move-element'
+                            ? prepInteractive.moveOffset.dx
+                            : 0)) *
+                        100
+                      }
+                      y={
+                        (prepInteractive.selectionRegion.rect.y +
+                          (prepInteractive.activeTool === 'move-element'
+                            ? prepInteractive.moveOffset.dy
+                            : 0)) *
+                        100
+                      }
+                      width={prepInteractive.selectionRegion.rect.w * 100}
+                      height={prepInteractive.selectionRegion.rect.h * 100}
+                      fill="rgba(56,189,248,0.14)"
+                      stroke="#38BDF8"
+                      strokeWidth="0.6"
+                      strokeDasharray="2 1.2"
+                    />
+                  )}
+                {prepInteractive.selectionRegion.mode === 'circle' &&
+                  prepInteractive.selectionRegion.rect && (
+                    <ellipse
+                      cx={
+                        (prepInteractive.selectionRegion.rect.x +
+                          prepInteractive.selectionRegion.rect.w / 2 +
+                          (prepInteractive.activeTool === 'move-element'
+                            ? prepInteractive.moveOffset.dx
+                            : 0)) *
+                        100
+                      }
+                      cy={
+                        (prepInteractive.selectionRegion.rect.y +
+                          prepInteractive.selectionRegion.rect.h / 2 +
+                          (prepInteractive.activeTool === 'move-element'
+                            ? prepInteractive.moveOffset.dy
+                            : 0)) *
+                        100
+                      }
+                      rx={(prepInteractive.selectionRegion.rect.w / 2) * 100}
+                      ry={(prepInteractive.selectionRegion.rect.h / 2) * 100}
+                      fill="rgba(56,189,248,0.14)"
+                      stroke="#38BDF8"
+                      strokeWidth="0.6"
+                      strokeDasharray="2 1.2"
+                    />
+                  )}
+                {(prepInteractive.selectionRegion.mode === 'custom' ||
+                  prepInteractive.selectionRegion.mode === 'polygon') &&
+                  prepInteractive.selectionRegion.points &&
+                  prepInteractive.selectionRegion.points.length >= 2 && (
+                    <polygon
+                      points={prepInteractive.selectionRegion.points
+                        .map(
+                          (p) =>
+                            `${
+                              (p.x +
+                                (prepInteractive.activeTool === 'move-element'
+                                  ? prepInteractive.moveOffset.dx
+                                  : 0)) *
+                              100
+                            },${
+                              (p.y +
+                                (prepInteractive.activeTool === 'move-element'
+                                  ? prepInteractive.moveOffset.dy
+                                  : 0)) *
+                              100
+                            }`
+                        )
+                        .join(' ')}
+                      fill="rgba(56,189,248,0.14)"
+                      stroke="#38BDF8"
+                      strokeWidth="0.6"
+                      strokeDasharray="2 1.2"
+                    />
+                  )}
+                {prepInteractive.selectionRegion.mode === 'click' &&
+                  prepInteractive.selectionRegion.clickSeed && (
+                    <circle
+                      cx={
+                        (prepInteractive.selectionRegion.clickSeed.x +
+                          (prepInteractive.activeTool === 'move-element'
+                            ? prepInteractive.moveOffset.dx
+                            : 0)) *
+                        100
+                      }
+                      cy={
+                        (prepInteractive.selectionRegion.clickSeed.y +
+                          (prepInteractive.activeTool === 'move-element'
+                            ? prepInteractive.moveOffset.dy
+                            : 0)) *
+                        100
+                      }
+                      r="2.2"
+                      fill="rgba(56,189,248,0.35)"
+                      stroke="#38BDF8"
+                      strokeWidth="0.6"
+                    />
+                  )}
+              </svg>
+            )}
+
+            {/* OVERLAY 3: Stray Pixel Finder Island Outlines (Red = Remove, Gray = Keep) */}
+            {prepInteractive.activeTool === 'stray-pixels' &&
+              prepInteractive.strayIslands.length > 0 && (
+                <svg
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                >
+                  {prepInteractive.strayIslands.map((isl) => {
+                    const willRemove = prepInteractive.strayRemoveIds.has(isl.id);
+                    const pad = 0.7;
+                    return (
+                      <rect
+                        key={isl.id}
+                        x={Math.max(0, isl.minX * 100 - pad)}
+                        y={Math.max(0, isl.minY * 100 - pad)}
+                        width={Math.max(1.6, (isl.maxX - isl.minX) * 100 + pad * 2)}
+                        height={Math.max(1.6, (isl.maxY - isl.minY) * 100 + pad * 2)}
+                        fill={willRemove ? 'rgba(239,68,68,0.22)' : 'rgba(156,163,175,0.16)'}
+                        stroke={willRemove ? '#EF4444' : '#9CA3AF'}
+                        strokeWidth="0.45"
+                      />
+                    );
+                  })}
+                </svg>
+              )}
+
+            {/* OVERLAY 4: Draggable Marks (©, ®, ™, ℠, ℗) */}
+            {prepInteractive.activeTool === 'add-mark' &&
+              prepInteractive.marks.map((mark) => (
+                <div
+                  key={mark.id}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    const el = artFrameRef.current;
+                    if (el) el.setPointerCapture(e.pointerId);
+                    onPatchPrepInteractive({ selectedMarkId: mark.id });
+                    dragModeRef.current = { type: 'drag-mark', markId: mark.id };
+                  }}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 cursor-move flex items-center justify-center ${
+                    mark.id === prepInteractive.selectedMarkId
+                      ? 'border-[#38BDF8] bg-[#38BDF8]/20'
+                      : 'border-white/50 bg-black/20 hover:border-[#38BDF8]'
+                  }`}
+                  style={{
+                    left: `${mark.x * 100}%`,
+                    top: `${mark.y * 100}%`,
+                  }}
+                />
+              ))}
+
+            {/* OVERLAY 5: Live Brush Ring for Eraser / Recolor */}
+            {(prepInteractive.eraserActive || prepInteractive.recolorBrushActive) &&
+              hoverNorm && (
+                <div
+                  className="absolute pointer-events-none border-2 border-[#38BDF8] bg-[#38BDF8]/10 -translate-x-1/2 -translate-y-1/2"
+                  style={{
+                    left: `${hoverNorm.x * 100}%`,
+                    top: `${hoverNorm.y * 100}%`,
+                    width: `${Math.max(
+                      12,
+                      prepInteractive.eraserActive
+                        ? prepInteractive.eraserSizePx
+                        : prepInteractive.recolorBrushSizePx
+                    )}px`,
+                    height: `${Math.max(
+                      12,
+                      prepInteractive.eraserActive
+                        ? prepInteractive.eraserSizePx
+                        : prepInteractive.recolorBrushSizePx
+                    )}px`,
+                    borderRadius:
+                      prepInteractive.eraserActive && prepInteractive.eraserBrushType === 'square'
+                        ? '2px'
+                        : '9999px',
+                  }}
+                />
+              )}
+
+            {/* Floating 4x Halftone Loupe */}
+            {loupeEnabled && hoverNorm && displayCanvas && (
+              <div
+                className={`absolute pointer-events-none rounded-full border-2 border-[#3B82F6] shadow-2xl overflow-hidden ${proofBedBgClass}`}
+                style={{
+                  ...proofBedBgStyle,
+                  width: 180,
+                  height: 180,
+                  left: `calc(${hoverNorm.x * 100}% - 90px)`,
+                  top: `calc(${hoverNorm.y * 100}% - 90px)`,
+                }}
+              >
+                <canvas
+                  ref={inlineLoupeCanvasRef}
+                  className="w-full h-full block"
+                  style={{ imageRendering: 'pixelated' }}
+                />
+                <div className="absolute inset-x-0 bottom-1.5 text-center">
+                  <span className="bg-black/75 text-white text-[10px] font-mono-tabular px-2 py-0.5 rounded">
+                    4× · {settings.lpi} LPI
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {isRendering && (
+            <div className="absolute bottom-3 right-3 sm:right-4 text-[11px] font-mono-tabular px-2.5 py-1 rounded bg-black/75 text-neutral-200">
+              Updating screen...
+            </div>
+          )}
+
+          {surfaceMode === 'underbase' && (
+            <div className="absolute bottom-2.5 left-3 right-3 sm:right-auto sm:left-4 sm:bottom-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-neutral-300 bg-black/70 px-3 py-1.5 rounded-md">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#E0F2FE] inline-block" />
+                White underbase fires
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#090B10] border border-neutral-600 inline-block" />
+                Open breathable fabric
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    </main>
+  );
+};

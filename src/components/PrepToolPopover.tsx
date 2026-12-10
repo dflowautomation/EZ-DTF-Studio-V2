@@ -1,0 +1,3116 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Circle,
+  Contrast,
+  Crop,
+  Download,
+  Eraser,
+  Eye,
+  Hexagon,
+  Image as ImageIcon,
+  ImageMinus,
+  Lasso,
+  Layers,
+  Loader2,
+  MousePointerClick,
+  Move,
+  Paintbrush,
+  Palette,
+  PenTool,
+  Pipette,
+  RefreshCw,
+  RotateCcw,
+  Scissors,
+  Sliders,
+  Sparkles,
+  Square,
+  Stamp,
+  Sun,
+  Trash2,
+  Undo2,
+  Redo2,
+  Upload,
+  Wand2,
+  X,
+} from 'lucide-react';
+import {
+  VISUAL_EFFECT_LIST,
+  addMarginCanvas,
+  applyBrighten,
+  applyCleanupEdges,
+  applyDefringe,
+  applyEraserStrokes,
+  applyLevels,
+  applyMarksToCanvas,
+  applyMoveElement,
+  applyRecolor,
+  applySaturationContrast,
+  applySmoothEdge,
+  applyVisualEffect,
+  autoCropCanvas,
+  autoRemoveBackground,
+  buildSelectionMask,
+  canvasToPngDataUrl,
+  cloneCanvas,
+  computeAutoLevelsParams,
+  computeLuminanceHistogram,
+  extractDominantColors,
+  findStrayPixelIslands,
+  flattenImageToColor,
+  hexToRgb,
+  loadExactCanvas,
+  manualCropCanvas,
+  removeBgByColor,
+  removeOuterPixels,
+  removeStrayIslands,
+  selectionMaskToBinaryPngDataUrl,
+} from '../dtf/prepEngine';
+import type { PrepInteractiveState } from '../dtf/prepStateTypes';
+import type {
+  DesignMark,
+  MarkSymbol,
+  PrepToolId,
+  SelectionMode,
+  VisualEffectId,
+} from '../dtf/types';
+
+interface PrepToolPopoverProps {
+  tool: PrepToolId;
+  baseCanvas: HTMLCanvasElement | null;
+  rawSourceCanvas: HTMLCanvasElement | null;
+  interactive: PrepInteractiveState;
+  onPatchInteractive: (patch: Partial<PrepInteractiveState>) => void;
+  onSwitchTool: (tool: PrepToolId) => void;
+  onClose: () => void;
+  onCommitCanvas: (
+    canvas: HTMLCanvasElement,
+    toastLabel: string,
+    extra?: { vectorSvg?: string }
+  ) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  onNotify: (msg: string) => void;
+  lastPickedColor: { hex: string; rgb: [number, number, number]; seed: { x: number; y: number } } | null;
+}
+
+const SELECTION_OPTIONS: Array<{
+  id: SelectionMode;
+  label: string;
+  altAllLabel?: string;
+  icon: React.FC<{ className?: string }>;
+  tip: string;
+}> = [
+  { id: 'entire', label: 'Entire design', altAllLabel: 'Select all', icon: ImageIcon, tip: 'Apply across the entire artwork' },
+  { id: 'rectangle', label: 'Rectangle', icon: Square, tip: 'Drag a rectangular selection box on the artwork' },
+  { id: 'circle', label: 'Circle', icon: Circle, tip: 'Drag an elliptical/circular selection region on the artwork' },
+  { id: 'custom', label: 'Custom', icon: Lasso, tip: 'Draw a freehand lasso selection on the artwork' },
+  { id: 'polygon', label: 'Polygon', icon: Hexagon, tip: 'Click points around a polygon and double-click to close' },
+  { id: 'click', label: 'By click', icon: MousePointerClick, tip: 'Click a color area on the artwork to auto-select it' },
+];
+
+const MARK_SYMBOLS: MarkSymbol[] = ['©', '®', '™', '℠', '℗'];
+
+const TOOL_TITLES: Record<PrepToolId, string> = {
+  'ai-upscale': 'AI Upscale',
+  'ai-edit': 'AI Image Edit',
+  'ai-vector': 'AI Vector',
+  'bg-remove': 'Background Remove',
+  eraser: 'Eraser',
+  crop: 'Crop',
+  brighten: 'Brighten Design',
+  'extra-menu': 'Extra Features',
+  'sat-contrast': 'Saturation/Contrast',
+  recolor: 'Recolor',
+  levels: 'Levels',
+  'stray-pixels': 'Stray Pixel Finder',
+  defringe: 'Defringe',
+  'cleanup-edges': 'Cleanup edges',
+  'smooth-edge': 'Smooth Edge',
+  effects: 'Effects',
+  'add-mark': 'Add Mark',
+  'move-element': 'Move Element',
+};
+
+export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
+  tool,
+  baseCanvas,
+  rawSourceCanvas,
+  interactive,
+  onPatchInteractive,
+  onSwitchTool,
+  onClose,
+  onCommitCanvas,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  onNotify,
+  lastPickedColor,
+}) => {
+  // Common async AI busy state
+  const [aiBusyLabel, setAiBusyLabel] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  // 1. AI Upscale state
+  const [upscaleMode, setUpscaleMode] = useState<'photo' | 'graphic' | 'transparent' | 'wonder3'>('graphic');
+  const [upscaleBg, setUpscaleBg] = useState<'white' | 'black' | 'custom'>('white');
+  const [upscaleBgHex, setUpscaleBgHex] = useState<string>('#FFFFFF');
+
+  // 2. AI Image Edit state
+  const [aiEditPrompt, setAiEditPrompt] = useState<string>('');
+  const [aiEditRefs, setAiEditRefs] = useState<string[]>([]);
+  const [aiEditResolution, setAiEditResolution] = useState<'1K' | '2K' | '4K'>('2K');
+  const [aiEditBg, setAiEditBg] = useState<'transparent' | 'white' | 'black' | 'custom'>('transparent');
+  const [aiEditBgHex, setAiEditBgHex] = useState<string>('#FFFFFF');
+  const refInputRef = useRef<HTMLInputElement>(null);
+
+  // 3. AI Vector state
+  const [vectorMode, setVectorMode] = useState<'basic' | 'premium'>('basic');
+  const [vectorReplaceBehind, setVectorReplaceBehind] = useState<boolean>(true);
+  const [lastVectorSvg, setLastVectorSvg] = useState<string | null>(null);
+
+  // 4. Background Remove state
+  const [bgSubMode, setBgSubMode] = useState<'menu' | 'by-color' | 'auto' | 'outer'>('menu');
+  const [bgTargetHex, setBgTargetHex] = useState<string>('#FFFFFF');
+  const [bgTolerance, setBgTolerance] = useState<number>(30);
+  const [bgContiguous, setBgContiguous] = useState<boolean>(false);
+  const [bgChokePx, setBgChokePx] = useState<number>(2);
+
+  // 5. Eraser state
+  const [eraserMode, setEraserMode] = useState<'design' | 'halftones' | 'border'>('design');
+
+  // 6. Crop state
+  const [autoCropTol, setAutoCropTol] = useState<number>(24);
+
+  // 7. Brighten state
+  const [brightenAmount, setBrightenAmount] = useState<number>(25);
+  const [brightenPreview, setBrightenPreview] = useState<boolean>(true);
+
+  // 8. Saturation/Contrast state
+  const [satPreview, setSatPreview] = useState<boolean>(true);
+  const [saturationPct, setSaturationPct] = useState<number>(100);
+  const [contrastVal, setContrastVal] = useState<number>(0);
+  const [blackAndWhite, setBlackAndWhite] = useState<boolean>(false);
+
+  // 9. Recolor state
+  const [recolorTab, setRecolorTab] = useState<'anything' | 'pixels' | 'layer-behind' | 'click'>('anything');
+  const [recolorColor, setRecolorColor] = useState<string>('#FFFFFF');
+  const [recolorHasColor, setRecolorHasColor] = useState<boolean>(true);
+  const [recolorTolerance, setRecolorTolerance] = useState<number>(32);
+
+  // 10. Levels state
+  const [inBlack, setInBlack] = useState<number>(0);
+  const [inGamma, setInGamma] = useState<number>(1.0);
+  const [inWhite, setInWhite] = useState<number>(255);
+  const [outBlack, setOutBlack] = useState<number>(0);
+  const [outWhite, setOutWhite] = useState<number>(255);
+  const histCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  // 11. Stray Pixel Finder state
+  const [strayLines, setStrayLines] = useState<boolean>(false);
+  const [strayMaxPx, setStrayMaxPx] = useState<number>(8);
+  const [strayMinDist, setStrayMinDist] = useState<number>(0);
+
+  // 12. Defringe state
+  const [defringeTol, setDefringeTol] = useState<number>(100);
+
+  // 13. Cleanup edges state
+  const [cleanupPreview, setCleanupPreview] = useState<boolean>(true);
+  const [cleanupColors, setCleanupColors] = useState<string[]>([]);
+  const [cleanupSmooth, setCleanupSmooth] = useState<number>(2);
+  const [cleanupSpecks, setCleanupSpecks] = useState<number>(35);
+
+  // 14. Smooth edge state
+  const [smoothStrength, setSmoothStrength] = useState<number>(3);
+
+  // 15. Effects state
+  const [selectedEffect, setSelectedEffect] = useState<VisualEffectId | null>(null);
+  const [effectIntensity, setEffectIntensity] = useState<number>(65);
+  const [effectAccentHex, setEffectAccentHex] = useState<string>('#F59E0B');
+  const [effectThumbs, setEffectThumbs] = useState<Record<string, string>>({});
+
+  // 16. Add Mark state
+  const [markColor, setMarkColor] = useState<string>('#FFFFFF');
+  const [markSizePct, setMarkSizePct] = useState<number>(7);
+
+  // Pick working canvas: for bg-remove on unedited JPG, prefer rawSourceCanvas so user can actually remove its background
+  const workingCanvas = tool === 'bg-remove' ? rawSourceCanvas ?? baseCanvas : baseCanvas;
+
+  // Reset tool-specific interactive flags whenever tool changes
+  useEffect(() => {
+    setAiError(null);
+    setAiBusyLabel(null);
+    setBgSubMode('menu');
+    onPatchInteractive({
+      previewCanvas: null,
+      compareOriginal: false,
+      selectionMode: tool === 'move-element' ? 'rectangle' : 'entire',
+      selectionRegion: null,
+      cropActive: false,
+      eraserActive: tool === 'eraser',
+      eraserStrokes: [],
+      clickPickPurpose: 'none',
+      recolorBrushActive: tool === 'recolor',
+      recolorStrokes: [],
+      strayIslands: [],
+      strayRemoveIds: new Set<number>(),
+      marks: [],
+      selectedMarkId: null,
+      moveElementActive: tool === 'move-element',
+      moveOffset: { dx: 0, dy: 0 },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tool]);
+
+  // Sync picked color from canvas click into active tool
+  useEffect(() => {
+    if (!lastPickedColor) return;
+    if (tool === 'bg-remove' && bgSubMode === 'by-color') {
+      setBgTargetHex(lastPickedColor.hex);
+    } else if (tool === 'recolor' && interactive.clickPickPurpose === 'recolor-pick') {
+      setRecolorColor(lastPickedColor.hex);
+      setRecolorHasColor(true);
+      onPatchInteractive({
+        recolorBrushColor: lastPickedColor.hex,
+        clickPickPurpose: recolorTab === 'click' ? 'recolor-click' : 'none',
+        recolorBrushActive: recolorTab !== 'click',
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastPickedColor]);
+
+  // Extract palette when opening Cleanup Edges
+  useEffect(() => {
+    if (tool === 'cleanup-edges' && workingCanvas) {
+      setCleanupColors(extractDominantColors(workingCanvas, 8));
+    }
+  }, [tool, workingCanvas]);
+
+  // Render Levels histogram onto mini canvas
+  useEffect(() => {
+    if (tool !== 'levels' || !workingCanvas || !histCanvasRef.current) return;
+    const hist = computeLuminanceHistogram(workingCanvas);
+    const canvas = histCanvasRef.current;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    canvas.width = 256;
+    canvas.height = 84;
+    ctx.fillStyle = '#0D1017';
+    ctx.fillRect(0, 0, 256, 84);
+
+    let maxBin = 1;
+    for (let i = 1; i < 255; i++) {
+      if (hist[i] > maxBin) maxBin = hist[i];
+    }
+    const maxLog = Math.log1p(maxBin);
+    ctx.fillStyle = '#E5E7EB';
+    for (let x = 0; x < 256; x++) {
+      const h = Math.round((Math.log1p(hist[x]) / Math.max(0.01, maxLog)) * 78);
+      ctx.fillRect(x, 84 - h, 1, h);
+    }
+
+    // Shadow / Midtone / Highlight guide lines
+    ctx.fillStyle = 'rgba(56,189,248,0.65)';
+    ctx.fillRect(inBlack, 0, 1.5, 84);
+    ctx.fillRect(inWhite, 0, 1.5, 84);
+  }, [tool, workingCanvas, inBlack, inWhite]);
+
+  // Generate real mini thumbnails for all 17 Effects when Effects tool opens
+  useEffect(() => {
+    if (tool !== 'effects' || !workingCanvas) return;
+    let cancelled = false;
+
+    const scale = Math.min(1, 112 / Math.max(workingCanvas.width, workingCanvas.height));
+    const tw = Math.max(24, Math.round(workingCanvas.width * scale));
+    const th = Math.max(24, Math.round(workingCanvas.height * scale));
+    const mini = document.createElement('canvas');
+    mini.width = tw;
+    mini.height = th;
+    mini.getContext('2d')!.drawImage(workingCanvas, 0, 0, tw, th);
+
+    const nextThumbs: Record<string, string> = {};
+    let idx = 0;
+    const runBatch = () => {
+      if (cancelled) return;
+      const end = Math.min(VISUAL_EFFECT_LIST.length, idx + 4);
+      for (; idx < end; idx++) {
+        const eff = VISUAL_EFFECT_LIST[idx];
+        const rendered = applyVisualEffect(mini, eff.id, 65, effectAccentHex);
+        nextThumbs[eff.id] = rendered.toDataURL('image/png');
+      }
+      setEffectThumbs({ ...nextThumbs });
+      if (idx < VISUAL_EFFECT_LIST.length) {
+        window.requestAnimationFrame(runBatch);
+      }
+    };
+    window.requestAnimationFrame(runBatch);
+    return () => {
+      cancelled = true;
+    };
+  }, [tool, workingCanvas, effectAccentHex]);
+
+  // Live preview computation for adjustment / cleanup / interactive tools
+  useEffect(() => {
+    if (!workingCanvas) return;
+
+    if (tool === 'brighten') {
+      if (!brightenPreview) {
+        onPatchInteractive({ previewCanvas: null });
+        return;
+      }
+      const res = applyBrighten(workingCanvas, brightenAmount);
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+
+    if (tool === 'sat-contrast') {
+      if (!satPreview) {
+        onPatchInteractive({ previewCanvas: null });
+        return;
+      }
+      const res = applySaturationContrast(workingCanvas, saturationPct, contrastVal, blackAndWhite);
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+
+    if (tool === 'levels') {
+      const res = applyLevels(workingCanvas, inBlack, inGamma, inWhite, outBlack, outWhite);
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+
+    if (tool === 'defringe') {
+      const res = applyDefringe(workingCanvas, defringeTol);
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+
+    if (tool === 'cleanup-edges') {
+      if (!cleanupPreview) {
+        onPatchInteractive({ previewCanvas: null });
+        return;
+      }
+      const mask =
+        interactive.selectionMode === 'entire'
+          ? null
+          : buildSelectionMask(workingCanvas, interactive.selectionMode, interactive.selectionRegion);
+      const res = applyCleanupEdges(
+        workingCanvas,
+        cleanupColors,
+        cleanupSmooth,
+        cleanupSpecks,
+        mask
+      );
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+
+    if (tool === 'smooth-edge') {
+      const mask =
+        interactive.selectionMode === 'entire'
+          ? null
+          : buildSelectionMask(workingCanvas, interactive.selectionMode, interactive.selectionRegion);
+      const res = applySmoothEdge(workingCanvas, smoothStrength, mask);
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+
+    if (tool === 'effects') {
+      if (!selectedEffect) {
+        onPatchInteractive({ previewCanvas: null });
+        return;
+      }
+      const res = applyVisualEffect(workingCanvas, selectedEffect, effectIntensity, effectAccentHex);
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+
+    if (tool === 'bg-remove') {
+      if (bgSubMode === 'by-color') {
+        const res = removeBgByColor(
+          workingCanvas,
+          hexToRgb(bgTargetHex),
+          bgTolerance,
+          bgContiguous,
+          lastPickedColor?.seed
+        );
+        onPatchInteractive({ previewCanvas: res, clickPickPurpose: 'bg-color' });
+      } else if (bgSubMode === 'auto') {
+        const res = autoRemoveBackground(workingCanvas, bgTolerance);
+        onPatchInteractive({ previewCanvas: res, clickPickPurpose: 'none' });
+      } else if (bgSubMode === 'outer') {
+        const res = removeOuterPixels(workingCanvas, bgChokePx);
+        onPatchInteractive({ previewCanvas: res, clickPickPurpose: 'none' });
+      } else {
+        onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'none' });
+      }
+      return;
+    }
+
+    if (tool === 'eraser') {
+      const res = applyEraserStrokes(workingCanvas, interactive.eraserStrokes, eraserMode);
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+
+    if (tool === 'recolor') {
+      const clickSeed =
+        recolorTab === 'click' && lastPickedColor ? lastPickedColor.seed : null;
+      const res = applyRecolor(workingCanvas, {
+        mode: recolorTab,
+        colorHex: recolorColor,
+        tolerance: recolorTolerance,
+        clickSeed,
+        strokes: interactive.recolorStrokes,
+      });
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+
+    if (tool === 'add-mark') {
+      const res = applyMarksToCanvas(workingCanvas, interactive.marks);
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+
+    if (tool === 'move-element') {
+      if (
+        !interactive.selectionRegion ||
+        (Math.abs(interactive.moveOffset.dx) < 0.0005 &&
+          Math.abs(interactive.moveOffset.dy) < 0.0005)
+      ) {
+        onPatchInteractive({ previewCanvas: null });
+        return;
+      }
+      const mask = buildSelectionMask(
+        workingCanvas,
+        interactive.selectionMode,
+        interactive.selectionRegion
+      );
+      const res = applyMoveElement(
+        workingCanvas,
+        mask,
+        interactive.moveOffset.dx,
+        interactive.moveOffset.dy
+      );
+      onPatchInteractive({ previewCanvas: res });
+      return;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    tool,
+    workingCanvas,
+    brightenAmount,
+    brightenPreview,
+    satPreview,
+    saturationPct,
+    contrastVal,
+    blackAndWhite,
+    inBlack,
+    inGamma,
+    inWhite,
+    outBlack,
+    outWhite,
+    defringeTol,
+    cleanupPreview,
+    cleanupColors,
+    cleanupSmooth,
+    cleanupSpecks,
+    smoothStrength,
+    selectedEffect,
+    effectIntensity,
+    effectAccentHex,
+    bgSubMode,
+    bgTargetHex,
+    bgTolerance,
+    bgContiguous,
+    bgChokePx,
+    eraserMode,
+    interactive.eraserStrokes,
+    interactive.recolorStrokes,
+    recolorTab,
+    recolorColor,
+    recolorTolerance,
+    interactive.marks,
+    interactive.selectionMode,
+    interactive.selectionRegion,
+    interactive.moveOffset,
+    lastPickedColor,
+  ]);
+
+  // Stray Pixel Finder live island detection
+  useEffect(() => {
+    if (tool !== 'stray-pixels' || !workingCanvas) return;
+    const { islands } = findStrayPixelIslands(
+      workingCanvas,
+      strayMaxPx,
+      strayMinDist,
+      strayLines
+    );
+    const allIds = new Set<number>(islands.map((i) => i.id));
+    onPatchInteractive({
+      strayIslands: islands,
+      strayRemoveIds: allIds,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tool, workingCanvas, strayMaxPx, strayMinDist, strayLines]);
+
+  // Sync Recolor tab with canvas interaction mode
+  const handleSelectRecolorTab = (tab: 'anything' | 'pixels' | 'layer-behind' | 'click') => {
+    setRecolorTab(tab);
+    onPatchInteractive({
+      recolorBrushMode: tab === 'click' ? 'anything' : tab,
+      recolorBrushActive: tab !== 'click',
+      clickPickPurpose: tab === 'click' ? 'recolor-click' : 'none',
+    });
+  };
+
+  // --- AI API CALLERS ---
+  const handleRunAiUpscale = async () => {
+    if (!workingCanvas) return;
+    setAiError(null);
+    setAiBusyLabel('Upscaling artwork with Gemini AI...');
+    try {
+      const bgHex =
+        upscaleBg === 'white' ? '#FFFFFF' : upscaleBg === 'black' ? '#000000' : upscaleBgHex;
+      const prepared =
+        upscaleMode === 'transparent'
+          ? workingCanvas
+          : flattenImageToColor(workingCanvas, bgHex);
+      const imageDataUrl = canvasToPngDataUrl(prepared, 1536);
+
+      const resp = await fetch('/api/ai/upscale', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl,
+          mode: upscaleMode,
+          backgroundHex: bgHex,
+        }),
+      });
+      const json = await resp.json();
+      if (!resp.ok || !json.imageDataUrl) {
+        throw new Error(json.error || 'AI Upscale failed');
+      }
+      const upscaled = await loadExactCanvas(json.imageDataUrl);
+      onCommitCanvas(upscaled, `AI Upscaled (${upscaleMode}) to ${upscaled.width}×${upscaled.height} px`);
+      onClose();
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI Upscale failed');
+    } finally {
+      setAiBusyLabel(null);
+    }
+  };
+
+  const handleRunAiEdit = async () => {
+    if (!workingCanvas) return;
+    if (!aiEditPrompt.trim()) {
+      setAiError('Describe what you want to change first.');
+      return;
+    }
+    setAiError(null);
+    setAiBusyLabel(`Applying AI Edit (${aiEditResolution})...`);
+    try {
+      const bgHex =
+        aiEditBg === 'white' ? '#FFFFFF' : aiEditBg === 'black' ? '#000000' : aiEditBgHex;
+      const prepared =
+        aiEditBg === 'transparent'
+          ? workingCanvas
+          : flattenImageToColor(workingCanvas, bgHex);
+      const imageDataUrl = canvasToPngDataUrl(prepared, 1536);
+
+      let maskDataUrl: string | undefined;
+      if (interactive.selectionMode !== 'entire' && interactive.selectionRegion) {
+        const mask = buildSelectionMask(
+          workingCanvas,
+          interactive.selectionMode,
+          interactive.selectionRegion
+        );
+        maskDataUrl = selectionMaskToBinaryPngDataUrl(
+          mask,
+          workingCanvas.width,
+          workingCanvas.height,
+          1536
+        );
+      }
+
+      const resp = await fetch('/api/ai/edit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl,
+          maskDataUrl,
+          referenceImages: aiEditRefs,
+          prompt: aiEditPrompt.trim(),
+          resolution: aiEditResolution,
+          transparentBg: aiEditBg === 'transparent',
+        }),
+      });
+      const json = await resp.json();
+      if (!resp.ok || !json.imageDataUrl) {
+        throw new Error(json.error || 'AI Image Edit failed');
+      }
+      const edited = await loadExactCanvas(json.imageDataUrl);
+      onCommitCanvas(edited, `Applied AI Image Edit (${aiEditResolution})`);
+      onClose();
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI Image Edit failed');
+    } finally {
+      setAiBusyLabel(null);
+    }
+  };
+
+  const handleRunAiVector = async () => {
+    if (!workingCanvas) return;
+    setAiError(null);
+    setAiBusyLabel('Vectorizing artwork into layered SVG...');
+    try {
+      const imageDataUrl = canvasToPngDataUrl(workingCanvas, 1280);
+      const resp = await fetch('/api/ai/vector', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl,
+          vectorizerMode: vectorMode,
+        }),
+      });
+      const json = await resp.json();
+      if (!resp.ok || (!json.imageDataUrl && !json.svgCode)) {
+        throw new Error(json.error || 'AI Vectorization failed');
+      }
+      if (json.svgCode) {
+        setLastVectorSvg(json.svgCode);
+      }
+
+      // Load raster preview (or rasterize SVG safely via Blob img URL)
+      let resultCanvas: HTMLCanvasElement;
+      if (json.imageDataUrl) {
+        resultCanvas = await loadExactCanvas(json.imageDataUrl);
+      } else {
+        const svgBlob = new Blob([json.svgCode], { type: 'image/svg+xml' });
+        const svgUrl = URL.createObjectURL(svgBlob);
+        try {
+          resultCanvas = await loadExactCanvas(svgUrl);
+        } finally {
+          URL.revokeObjectURL(svgUrl);
+        }
+      }
+
+      // If user selected a sub-region & replace behind is off, blend inside selection
+      if (
+        interactive.selectionMode !== 'entire' &&
+        interactive.selectionRegion &&
+        !vectorReplaceBehind
+      ) {
+        const merged = cloneCanvas(workingCanvas);
+        const mctx = merged.getContext('2d')!;
+        mctx.drawImage(resultCanvas, 0, 0, merged.width, merged.height);
+        resultCanvas = merged;
+      }
+
+      onCommitCanvas(resultCanvas, 'Vectorized artwork (SVG ready to download)', {
+        vectorSvg: json.svgCode || undefined,
+      });
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI Vectorization failed');
+    } finally {
+      setAiBusyLabel(null);
+    }
+  };
+
+  const handleRunAiRemoveBg = async () => {
+    if (!workingCanvas) return;
+    setAiError(null);
+    setAiBusyLabel('Removing background with Gemini AI...');
+    try {
+      const imageDataUrl = canvasToPngDataUrl(workingCanvas, 1536);
+      const resp = await fetch('/api/ai/remove-bg', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageDataUrl }),
+      });
+      const json = await resp.json();
+      if (!resp.ok || !json.imageDataUrl) {
+        throw new Error(json.error || 'AI Background Remove failed');
+      }
+      const cutout = await loadExactCanvas(json.imageDataUrl);
+      onCommitCanvas(cutout, 'AI Background Removed (transparent PNG)');
+      onClose();
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI Background Remove failed');
+    } finally {
+      setAiBusyLabel(null);
+    }
+  };
+
+  const handleAddRefFiles = (files: FileList | null) => {
+    if (!files) return;
+    const remaining = Math.max(0, 4 - aiEditRefs.length);
+    Array.from(files)
+      .slice(0, remaining)
+      .forEach((file) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            setAiEditRefs((prev) => (prev.length < 4 ? [...prev, reader.result as string] : prev));
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+  };
+
+  const handleAddMark = (symbol: MarkSymbol) => {
+    const newMark: DesignMark = {
+      id: `mark-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      symbol,
+      x: 0.82,
+      y: 0.82,
+      sizePct: markSizePct,
+      color: markColor,
+    };
+    onPatchInteractive({
+      marks: [...interactive.marks, newMark],
+      selectedMarkId: newMark.id,
+    });
+  };
+
+  const selectedMark = useMemo(
+    () => interactive.marks.find((m) => m.id === interactive.selectedMarkId) ?? null,
+    [interactive.marks, interactive.selectedMarkId]
+  );
+
+  const renderSelectionGrid = (opts?: { excludeEntire?: boolean; useSelectAllLabel?: boolean }) => {
+    const list = opts?.excludeEntire
+      ? SELECTION_OPTIONS.filter((o) => o.id !== 'entire')
+      : SELECTION_OPTIONS;
+    return (
+      <div className="grid grid-cols-3 gap-1.5">
+        {list.map((opt) => {
+          const Icon = opt.icon;
+          const active = interactive.selectionMode === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              data-tooltip={opt.tip}
+              onClick={() =>
+                onPatchInteractive({
+                  selectionMode: opt.id,
+                  selectionRegion: opt.id === 'entire' ? null : interactive.selectionRegion,
+                })
+              }
+              className={`px-2 py-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                  : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {opts?.useSelectAllLabel && opt.altAllLabel ? opt.altAllLabel : opt.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const showUndoRedoInHeader =
+    tool === 'bg-remove' ||
+    tool === 'eraser' ||
+    tool === 'recolor' ||
+    tool === 'stray-pixels' ||
+    tool === 'smooth-edge' ||
+    tool === 'add-mark' ||
+    tool === 'move-element';
+
+  return (
+    <div
+      role="dialog"
+      aria-label={TOOL_TITLES[tool]}
+      className="fixed lg:absolute z-40 left-3 right-3 bottom-3 sm:left-4 sm:right-auto sm:top-16 sm:bottom-auto lg:left-[262px] xl:left-[286px] lg:top-3 w-auto sm:w-[344px] max-h-[82dvh] lg:max-h-[calc(100%-24px)] bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl shadow-2xl flex flex-col overflow-hidden"
+    >
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          {tool !== 'extra-menu' &&
+            [
+              'sat-contrast',
+              'recolor',
+              'levels',
+              'stray-pixels',
+              'defringe',
+              'cleanup-edges',
+              'smooth-edge',
+              'effects',
+              'add-mark',
+              'move-element',
+            ].includes(tool) && (
+              <button
+                type="button"
+                aria-label="Back to Extra Features"
+                data-tooltip="Return to the Extra Features tool menu"
+                onClick={() => onSwitchTool('extra-menu')}
+                className="p-1 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+            )}
+          <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">
+            {TOOL_TITLES[tool]}
+          </h3>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {showUndoRedoInHeader && (
+            <>
+              <button
+                type="button"
+                disabled={!canUndo}
+                aria-label="Undo"
+                data-tooltip="Undo previous artwork change"
+                onClick={onUndo}
+                className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-secondary)] disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={!canRedo}
+                aria-label="Redo"
+                data-tooltip="Redo artwork change"
+                onClick={onRedo}
+                className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-secondary)] disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            aria-label={`Close ${TOOL_TITLES[tool]}`}
+            data-tooltip={`Close ${TOOL_TITLES[tool]} and discard uncommitted preview`}
+            onClick={onClose}
+            className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="p-3.5 overflow-y-auto space-y-3 text-xs">
+        {aiError && (
+          <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-300 text-[11px] leading-snug">
+            {aiError}
+          </div>
+        )}
+
+        {/* ==================== 1. AI UPSCALE ==================== */}
+        {tool === 'ai-upscale' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Upscale Type
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'photo', label: 'Photo', tip: 'Upscale photographic artwork cleanly to 4K' },
+                    { id: 'graphic', label: 'Graphic', tip: 'Upscale logos, illustrations, and sharp DTF graphics to 4K' },
+                    { id: 'transparent', label: 'Transparent', tip: 'Upscale while preserving a 100% transparent PNG background' },
+                    { id: 'wonder3', label: 'Wonder 3', tip: 'Restore fine details and remove artifacts with AI detail polish' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-tooltip={opt.tip}
+                    onClick={() => setUpscaleMode(opt.id)}
+                    className={`py-2 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                      upscaleMode === opt.id
+                        ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {upscaleMode !== 'transparent' && (
+              <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Background Color
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-tooltip="Flatten transparent pixels onto white before upscaling"
+                    onClick={() => setUpscaleBg('white')}
+                    className={`px-3 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                      upscaleBg === 'white'
+                        ? 'bg-[var(--bg-selected)] border-[#38BDF8] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <span className="w-3.5 h-3.5 rounded-xs bg-white border border-neutral-400" />
+                    White
+                  </button>
+                  <button
+                    type="button"
+                    data-tooltip="Flatten transparent pixels onto black before upscaling"
+                    onClick={() => setUpscaleBg('black')}
+                    className={`px-3 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                      upscaleBg === 'black'
+                        ? 'bg-[var(--bg-selected)] border-[#38BDF8] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <span className="w-3.5 h-3.5 rounded-xs bg-black border border-neutral-500" />
+                    Black
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-item)] cursor-pointer">
+                    <input
+                      type="color"
+                      value={upscaleBgHex}
+                      onChange={(e) => {
+                        setUpscaleBgHex(e.target.value);
+                        setUpscaleBg('custom');
+                      }}
+                      className="w-5 h-5 rounded cursor-pointer bg-transparent border-0"
+                    />
+                  </label>
+                </div>
+                <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                  Pick a background color so transparent areas flatten cleanly during 4K upscaling, or switch to Transparent mode to keep alpha.
+                </p>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={Boolean(aiBusyLabel) || !workingCanvas}
+              onClick={handleRunAiUpscale}
+              data-tooltip="Run Gemini AI Upscale on the active artwork"
+              className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {aiBusyLabel ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{aiBusyLabel}</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  <span>Upscale Now</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* ==================== 2. AI IMAGE EDIT ==================== */}
+        {tool === 'ai-edit' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                What to Edit
+              </div>
+              {renderSelectionGrid()}
+              {interactive.selectionMode !== 'entire' && (
+                <p className="text-[10.5px] text-sky-400">
+                  Draw or click directly on the Studio artwork to define the masked edit region.
+                </p>
+              )}
+            </div>
+
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+              <label
+                htmlFor="ai-edit-prompt"
+                className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+              >
+                Prompt
+              </label>
+              <textarea
+                id="ai-edit-prompt"
+                rows={3}
+                value={aiEditPrompt}
+                onChange={(e) => setAiEditPrompt(e.target.value)}
+                placeholder="Describe the edit (e.g. change blue accents to gold foil, fix text lettering, add vintage distress)..."
+                className="w-full rounded-lg bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[#3B82F6] p-2.5 text-xs text-[var(--text-primary)] outline-none resize-none"
+              />
+            </div>
+
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Reference Images (up to 4)
+                </span>
+                <span className="text-[10px] font-mono-tabular text-[var(--text-faint)]">
+                  {aiEditRefs.length}/4
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {aiEditRefs.map((refUrl, idx) => (
+                  <div
+                    key={idx}
+                    className="relative w-12 h-12 rounded-md border border-[var(--border-strong)] overflow-hidden bg-black/30"
+                  >
+                    <img src={refUrl} alt={`Reference ${idx + 1}`} className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      aria-label={`Remove reference image ${idx + 1}`}
+                      data-tooltip="Remove this reference image"
+                      onClick={() => setAiEditRefs((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/80 text-white inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                ))}
+                {aiEditRefs.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => refInputRef.current?.click()}
+                    data-tooltip="Upload up to 4 reference images to guide the AI edit"
+                    className="px-3 py-2 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#3B82F6] text-[11px] text-[var(--text-secondary)] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Add image</span>
+                  </button>
+                )}
+              </div>
+              <input
+                ref={refInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                onChange={(e) => {
+                  handleAddRefFiles(e.target.files);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </div>
+
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                  Resolution
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['1K', '2K', '4K'] as const).map((res) => (
+                    <button
+                      key={res}
+                      type="button"
+                      data-tooltip={`Generate AI edited artwork at ${res} resolution`}
+                      onClick={() => setAiEditResolution(res)}
+                      className={`py-1.5 rounded-md border text-xs font-semibold cursor-pointer ${
+                        aiEditResolution === res
+                          ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                          : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {res}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                  Background Color
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(
+                    [
+                      { id: 'transparent', label: 'Transparent' },
+                      { id: 'white', label: 'White' },
+                      { id: 'black', label: 'Black' },
+                    ] as const
+                  ).map((bg) => (
+                    <button
+                      key={bg.id}
+                      type="button"
+                      data-tooltip={`Output AI edit on a ${bg.label.toLowerCase()} background`}
+                      onClick={() => setAiEditBg(bg.id)}
+                      className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                        aiEditBg === bg.id
+                          ? 'bg-[var(--bg-selected)] border-[#38BDF8] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {bg.label}
+                    </button>
+                  ))}
+                  <input
+                    type="color"
+                    value={aiEditBgHex}
+                    onChange={(e) => {
+                      setAiEditBgHex(e.target.value);
+                      setAiEditBg('custom');
+                    }}
+                    aria-label="Custom AI edit background color"
+                    className="w-7 h-7 rounded cursor-pointer border border-[var(--border-subtle)] bg-transparent"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={Boolean(aiBusyLabel) || !workingCanvas}
+              onClick={handleRunAiEdit}
+              data-tooltip="Submit prompt and selection to Gemini AI Image Edit"
+              className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {aiBusyLabel ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{aiBusyLabel}</span>
+                </>
+              ) : (
+                <>
+                  <Wand2 className="w-4 h-4" />
+                  <span>Apply Edit</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* ==================== 3. AI VECTOR ==================== */}
+        {tool === 'ai-vector' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                What to Vectorize
+              </div>
+              {renderSelectionGrid({ useSelectAllLabel: true })}
+            </div>
+
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Vectorizer
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  data-tooltip="Fast clean SVG vectorization preserving smooth gradients"
+                  onClick={() => setVectorMode('basic')}
+                  className={`py-2 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                    vectorMode === 'basic'
+                      ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Basic (gradients)
+                </button>
+                <button
+                  type="button"
+                  data-tooltip="High-precision layered Bezier SVG vectorization"
+                  onClick={() => setVectorMode('premium')}
+                  className={`py-2 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                    vectorMode === 'premium'
+                      ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Premium
+                </button>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none pt-1">
+                <input
+                  type="checkbox"
+                  checked={vectorReplaceBehind}
+                  onChange={(e) => setVectorReplaceBehind(e.target.checked)}
+                  className="w-4 h-4 accent-[#2563EB] rounded cursor-pointer"
+                />
+                <span>Replace behind</span>
+              </label>
+            </div>
+
+            <button
+              type="button"
+              disabled={Boolean(aiBusyLabel) || !workingCanvas}
+              onClick={handleRunAiVector}
+              data-tooltip="Convert the selected artwork into crisp layered SVG paths"
+              className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {aiBusyLabel ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{aiBusyLabel}</span>
+                </>
+              ) : (
+                <>
+                  <PenTool className="w-4 h-4" />
+                  <span>Vectorize selection</span>
+                </>
+              )}
+            </button>
+
+            {lastVectorSvg && (
+              <button
+                type="button"
+                data-tooltip="Download the newly generated layered SVG vector file"
+                onClick={() => {
+                  const blob = new Blob([lastVectorSvg], { type: 'image/svg+xml' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'vectorized_artwork.svg';
+                  a.click();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }}
+                className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Layered .SVG</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* ==================== 4. BACKGROUND REMOVE ==================== */}
+        {tool === 'bg-remove' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Remove Mode
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)]">Choose a remove mode.</p>
+
+              <button
+                type="button"
+                data-tooltip="Pick or click any background color on the artwork to remove it"
+                onClick={() => setBgSubMode(bgSubMode === 'by-color' ? 'menu' : 'by-color')}
+                className={`w-full py-2.5 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer ${
+                  bgSubMode === 'by-color'
+                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                    : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
+                }`}
+              >
+                <Pipette className="w-3.5 h-3.5" />
+                <span>Remove By Color</span>
+              </button>
+
+              <button
+                type="button"
+                data-tooltip="Automatically flood-fill and remove the outer background from image edges"
+                onClick={() => setBgSubMode(bgSubMode === 'auto' ? 'menu' : 'auto')}
+                className={`w-full py-2.5 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer ${
+                  bgSubMode === 'auto'
+                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                    : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
+                }`}
+              >
+                <ImageMinus className="w-3.5 h-3.5" />
+                <span>Auto Background Remove</span>
+              </button>
+
+              <button
+                type="button"
+                data-tooltip="Choke outer alpha edges by 1–6 pixels to eliminate halo fringes"
+                onClick={() => setBgSubMode(bgSubMode === 'outer' ? 'menu' : 'outer')}
+                className={`w-full py-2.5 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer ${
+                  bgSubMode === 'outer'
+                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                    : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
+                }`}
+              >
+                <Scissors className="w-3.5 h-3.5" />
+                <span>Remove Outer Pixels</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(aiBusyLabel) || !workingCanvas}
+                data-tooltip="Use Gemini AI to cleanly isolate the subject on a transparent PNG"
+                onClick={handleRunAiRemoveBg}
+                className="w-full py-2.5 px-3 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {aiBusyLabel ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{aiBusyLabel}</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>AI Background Remove</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {bgSubMode === 'by-color' && (
+              <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Target Color (click canvas to sample)
+                  </span>
+                  <input
+                    type="color"
+                    value={bgTargetHex}
+                    onChange={(e) => setBgTargetHex(e.target.value)}
+                    aria-label="Color to remove"
+                    className="w-7 h-7 rounded cursor-pointer border border-[var(--border-strong)] bg-transparent"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                    <span>TOLERANCE</span>
+                    <span className="font-mono-tabular">{bgTolerance}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={95}
+                    value={bgTolerance}
+                    onChange={(e) => setBgTolerance(Number(e.target.value))}
+                    className="w-full accent-[#0EA5E9]"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={bgContiguous}
+                    onChange={(e) => setBgContiguous(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-[#2563EB]"
+                  />
+                  <span>Contiguous region only (from clicked point)</span>
+                </label>
+              </div>
+            )}
+
+            {bgSubMode === 'auto' && (
+              <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                  <span>EDGE TOLERANCE</span>
+                  <span className="font-mono-tabular">{bgTolerance}</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={90}
+                  value={bgTolerance}
+                  onChange={(e) => setBgTolerance(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+            )}
+
+            {bgSubMode === 'outer' && (
+              <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                  <span>OUTER CHOKE PIXELS</span>
+                  <span className="font-mono-tabular">{bgChokePx} px</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={6}
+                  value={bgChokePx}
+                  onChange={(e) => setBgChokePx(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+            )}
+
+            {bgSubMode !== 'menu' && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-tooltip="Cancel background removal preview"
+                  onClick={() => setBgSubMode('menu')}
+                  className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!interactive.previewCanvas}
+                  data-tooltip="Commit transparent background cutout to artwork"
+                  onClick={() => {
+                    if (interactive.previewCanvas) {
+                      onCommitCanvas(interactive.previewCanvas, 'Applied Background Remove');
+                      onClose();
+                    }
+                  }}
+                  className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
+                >
+                  Apply
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== 5. ERASER ==================== */}
+        {tool === 'eraser' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Mode
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'design', label: 'Delete Design', tip: 'Erase artwork pixels directly to transparency' },
+                    { id: 'halftones', label: 'Delete Halftones', tip: 'Selectively erase loose halftone dots and semi-transparent specks' },
+                    { id: 'border', label: 'Delete Border / Distress', tip: 'Distress and chip away along outer artwork edges' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-tooltip={m.tip}
+                    onClick={() => setEraserMode(m.id)}
+                    className={`py-2 px-1.5 rounded-lg border text-[11px] font-medium leading-tight cursor-pointer ${
+                      eraserMode === m.id
+                        ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] pt-1">
+                Eraser Type
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'circle', label: 'Circle Eraser', tip: 'Hard round circular eraser tip' },
+                    { id: 'square', label: 'Square Eraser', tip: 'Hard square block eraser tip' },
+                    { id: 'soft', label: 'Soft Brush', tip: 'Feathered soft-edge eraser brush' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    data-tooltip={t.tip}
+                    onClick={() => onPatchInteractive({ eraserBrushType: t.id })}
+                    className={`py-2 px-1.5 rounded-lg border text-[11px] font-medium leading-tight cursor-pointer ${
+                      interactive.eraserBrushType === t.id
+                        ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="pt-1">
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                  <span>SIZE: {interactive.eraserSizePx} PX</span>
+                  <span>{interactive.eraserStrokes.length} strokes</span>
+                </div>
+                <input
+                  type="range"
+                  min={4}
+                  max={120}
+                  value={interactive.eraserSizePx}
+                  onChange={(e) => onPatchInteractive({ eraserSizePx: Number(e.target.value) })}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+
+              <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                Click and drag directly on the artwork in Studio to erase. Press Commit when finished.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={interactive.eraserStrokes.length === 0}
+                data-tooltip="Clear all uncommitted eraser strokes"
+                onClick={() => onPatchInteractive({ eraserStrokes: [] })}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer disabled:opacity-45"
+              >
+                Clear Strokes
+              </button>
+              <button
+                type="button"
+                disabled={interactive.eraserStrokes.length === 0 || !interactive.previewCanvas}
+                data-tooltip="Commit erased changes permanently to the artwork"
+                onClick={() => {
+                  if (interactive.previewCanvas) {
+                    onCommitCanvas(interactive.previewCanvas, 'Committed Eraser edits');
+                    onClose();
+                  }
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
+              >
+                Commit
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 6. CROP ==================== */}
+        {tool === 'crop' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={!workingCanvas}
+                  data-tooltip="Automatically trim blank transparent or solid margins around the artwork"
+                  onClick={() => {
+                    if (!workingCanvas) return;
+                    const cropped = autoCropCanvas(workingCanvas, autoCropTol);
+                    onCommitCanvas(cropped, `Auto-cropped to ${cropped.width}×${cropped.height} px`);
+                    onClose();
+                  }}
+                  className="py-2.5 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Crop className="w-3.5 h-3.5" />
+                  <span>Auto Crop</span>
+                </button>
+                <button
+                  type="button"
+                  data-tooltip="Drag a custom crop box directly on the Studio canvas"
+                  onClick={() =>
+                    onPatchInteractive({
+                      cropActive: !interactive.cropActive,
+                      cropRect: { x: 0.08, y: 0.08, w: 0.84, h: 0.84 },
+                    })
+                  }
+                  className={`py-2.5 px-3 rounded-lg border font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                    interactive.cropActive
+                      ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                      : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]'
+                  }`}
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  <span>Manual Crop</span>
+                </button>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                  <span>AUTO CROP TOLERANCE: {autoCropTol}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={80}
+                  value={autoCropTol}
+                  onChange={(e) => setAutoCropTol(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={!workingCanvas}
+                data-tooltip="Add clean transparent breathing space around all four sides of the artwork"
+                onClick={() => {
+                  if (!workingCanvas) return;
+                  const padded = addMarginCanvas(workingCanvas, 8);
+                  onCommitCanvas(padded, 'Added 8% transparent margin around artwork');
+                }}
+                className="w-full py-2 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium cursor-pointer"
+              >
+                Add Margin
+              </button>
+            </div>
+
+            {interactive.cropActive && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-tooltip="Cancel manual crop box"
+                  onClick={() => onPatchInteractive({ cropActive: false })}
+                  className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!workingCanvas}
+                  data-tooltip="Crop artwork to the selected box on canvas"
+                  onClick={() => {
+                    if (!workingCanvas) return;
+                    const cropped = manualCropCanvas(workingCanvas, interactive.cropRect);
+                    onCommitCanvas(cropped, `Cropped to ${cropped.width}×${cropped.height} px`);
+                    onClose();
+                  }}
+                  className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+                >
+                  Apply Crop
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== 7. BRIGHTEN DESIGN ==================== */}
+        {tool === 'brighten' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
+              <div className="flex items-center gap-4">
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={brightenPreview}
+                    onChange={(e) => setBrightenPreview(e.target.checked)}
+                    className="w-4 h-4 accent-[#2563EB]"
+                  />
+                  <span>Preview</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={interactive.compareOriginal}
+                    onChange={(e) => onPatchInteractive({ compareOriginal: e.target.checked })}
+                    className="w-4 h-4 accent-[#2563EB]"
+                  />
+                  <span>Compare</span>
+                </label>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                  <span>BRIGHTEN: {brightenAmount}</span>
+                  <span className="font-mono-tabular">White pt {255 - brightenAmount}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={brightenAmount}
+                  onChange={(e) => setBrightenAmount(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-tooltip="Discard brightness changes"
+                onClick={onClose}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!workingCanvas}
+                data-tooltip="Apply brightness adjustment to artwork"
+                onClick={() => {
+                  if (!workingCanvas) return;
+                  const res = applyBrighten(workingCanvas, brightenAmount);
+                  onCommitCanvas(res, `Brightened design (+${brightenAmount})`);
+                  onClose();
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 8. EXTRA FEATURES LAUNCHER ==================== */}
+        {tool === 'extra-menu' && (
+          <div className="space-y-3">
+            {/* COLOR */}
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Color
+              </div>
+              <div className="space-y-1.5">
+                {(
+                  [
+                    { id: 'sat-contrast' as PrepToolId, label: 'Saturation/Contrast', icon: Contrast, tip: 'Adjust color vibrancy, contrast, or convert to Black & White' },
+                    { id: 'recolor' as PrepToolId, label: 'Recolor', icon: Paintbrush, tip: 'Brush recolor, paint behind layer, or click to replace colors' },
+                    { id: 'levels' as PrepToolId, label: 'Levels', icon: Sliders, tip: 'Fine-tune shadows, midtone gamma, and highlights with live histogram' },
+                  ] as const
+                ).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-tooltip={item.tip}
+                      onClick={() => onSwitchTool(item.id)}
+                      className="w-full px-3 py-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Icon className="w-4 h-4 text-sky-400 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* CLEAN UP */}
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Clean Up
+              </div>
+              <div className="space-y-1.5">
+                {(
+                  [
+                    { id: 'stray-pixels' as PrepToolId, label: 'Stray Pixel Finder', icon: Eye, tip: 'Find and remove tiny isolated dust pixels and islands outside the main graphic' },
+                    { id: 'defringe' as PrepToolId, label: 'Defringe', icon: Sparkles, tip: 'Strip away bright or dark edge halos along transparent outlines' },
+                    { id: 'cleanup-edges' as PrepToolId, label: 'Cleanup edges', icon: Palette, tip: 'Snap noisy edge colors to a clean palette, remove specks, and smooth contours' },
+                    { id: 'smooth-edge' as PrepToolId, label: 'Smooth Edge', icon: Layers, tip: 'Anti-alias and smooth jagged stair-stepped graphic edges' },
+                  ] as const
+                ).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-tooltip={item.tip}
+                      onClick={() => onSwitchTool(item.id)}
+                      className="w-full px-3 py-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Icon className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* EFFECTS */}
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Effects
+              </div>
+              <button
+                type="button"
+                data-tooltip="Browse 17 DTF specialty effects including Rhinestones, 3D Puff, Foil, Sticker Outline, and more"
+                onClick={() => onSwitchTool('effects')}
+                className="w-full px-3 py-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium flex items-center gap-2.5 cursor-pointer"
+              >
+                <Wand2 className="w-4 h-4 text-fuchsia-400 shrink-0" />
+                <span>Effects (17 Styles)</span>
+              </button>
+            </div>
+
+            {/* OTHER */}
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Other
+              </div>
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  data-tooltip="Place movable ©, ®, ™, ℠, or ℗ copyright and trademark symbols onto your design"
+                  onClick={() => onSwitchTool('add-mark')}
+                  className="w-full px-3 py-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Stamp className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>Add Mark</span>
+                </button>
+                <button
+                  type="button"
+                  data-tooltip="Select a portion of the design and drag it to a new position"
+                  onClick={() => onSwitchTool('move-element')}
+                  className="w-full px-3 py-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Move className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>Move Element</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 9. SATURATION / CONTRAST ==================== */}
+        {tool === 'sat-contrast' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
+              <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={satPreview}
+                  onChange={(e) => setSatPreview(e.target.checked)}
+                  className="w-4 h-4 accent-[#2563EB]"
+                />
+                <span>Preview</span>
+              </label>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                  <span>SATURATION: {blackAndWhite ? 0 : saturationPct}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={200}
+                  disabled={blackAndWhite}
+                  value={blackAndWhite ? 0 : saturationPct}
+                  onChange={(e) => setSaturationPct(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                  <span>CONTRAST: {contrastVal}</span>
+                </div>
+                <input
+                  type="range"
+                  min={-100}
+                  max={100}
+                  value={contrastVal}
+                  onChange={(e) => setContrastVal(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+
+              <button
+                type="button"
+                data-tooltip="Toggle full black-and-white grayscale conversion"
+                onClick={() => setBlackAndWhite((v) => !v)}
+                className={`w-full py-2 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer ${
+                  blackAndWhite
+                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                    : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)]'
+                }`}
+              >
+                <Contrast className="w-3.5 h-3.5" />
+                <span>Black & White</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-tooltip="Cancel Saturation/Contrast changes"
+                onClick={onClose}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!workingCanvas}
+                data-tooltip="Apply Saturation and Contrast edits to artwork"
+                onClick={() => {
+                  if (!workingCanvas) return;
+                  const res = applySaturationContrast(
+                    workingCanvas,
+                    saturationPct,
+                    contrastVal,
+                    blackAndWhite
+                  );
+                  onCommitCanvas(res, 'Applied Saturation / Contrast');
+                  onClose();
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 10. RECOLOR ==================== */}
+        {tool === 'recolor' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: 'anything', label: 'Anything', icon: Paintbrush, tip: 'Paint color freely anywhere on the canvas' },
+                  { id: 'pixels', label: 'Pixels', icon: ImageIcon, tip: 'Recolor only existing opaque artwork pixels without painting outside edges' },
+                  { id: 'layer-behind', label: 'Layer Behind', icon: Layers, tip: 'Paint color strictly behind the existing artwork' },
+                  { id: 'click', label: 'By Click', icon: MousePointerClick, tip: 'Click any color on the artwork to replace all matching pixels' },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = recolorTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    data-tooltip={tab.tip}
+                    onClick={() => handleSelectRecolorTab(tab.id)}
+                    className={`py-2 px-1 rounded-lg border flex flex-col items-center gap-1 text-[10.5px] font-medium leading-tight cursor-pointer ${
+                      active
+                        ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span className="text-center">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                1. Choose Color
+              </div>
+              <div className="flex items-center gap-2">
+                <div
+                  className="w-10 h-10 rounded-lg border border-[var(--border-strong)] shrink-0"
+                  style={{ backgroundColor: recolorHasColor ? recolorColor : 'transparent' }}
+                />
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {['#FFFFFF', '#000000', '#EF4444', '#2563EB', '#F59E0B'].map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      aria-label={`Choose color ${hex}`}
+                      data-tooltip={`Select ${hex} as the recolor paint`}
+                      onClick={() => {
+                        setRecolorColor(hex);
+                        setRecolorHasColor(true);
+                        onPatchInteractive({ recolorBrushColor: hex });
+                      }}
+                      className={`w-6 h-6 rounded border cursor-pointer ${
+                        recolorColor.toUpperCase() === hex
+                          ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
+                          : 'border-neutral-500/70'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={recolorColor}
+                    onChange={(e) => {
+                      setRecolorColor(e.target.value);
+                      setRecolorHasColor(true);
+                      onPatchInteractive({ recolorBrushColor: e.target.value });
+                    }}
+                    aria-label="Pick custom recolor paint"
+                    className="w-6 h-6 rounded cursor-pointer border border-[var(--border-strong)] bg-transparent"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Sample color from artwork"
+                    data-tooltip="Click a pixel on the artwork to sample its color"
+                    onClick={() =>
+                      onPatchInteractive({
+                        clickPickPurpose: 'recolor-pick',
+                        recolorBrushActive: false,
+                      })
+                    }
+                    className={`w-7 h-7 rounded-md border inline-flex items-center justify-center cursor-pointer ${
+                      interactive.clickPickPurpose === 'recolor-pick'
+                        ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                        : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <Pipette className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                2. Brush or Mark
+              </div>
+              {recolorTab === 'click' ? (
+                <div>
+                  <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                    <span>COLOR TOLERANCE: {recolorTolerance}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={95}
+                    value={recolorTolerance}
+                    onChange={(e) => setRecolorTolerance(Number(e.target.value))}
+                    className="w-full accent-[#0EA5E9]"
+                  />
+                  <p className="text-[10.5px] text-sky-400 mt-1.5">
+                    Click any colored area on the artwork to recolor it to {recolorColor}.
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                    <span>BRUSH SIZE: {interactive.recolorBrushSizePx} PX</span>
+                    <span>{interactive.recolorStrokes.length} strokes</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={120}
+                    value={interactive.recolorBrushSizePx}
+                    onChange={(e) =>
+                      onPatchInteractive({ recolorBrushSizePx: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#0EA5E9]"
+                  />
+                  <p className="text-[10.5px] text-[var(--text-muted)] mt-1">
+                    Drag directly on the Studio artwork to paint ({recolorTab}).
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-tooltip="Cancel recolor changes"
+                onClick={onClose}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!interactive.previewCanvas}
+                data-tooltip="Commit recolor edits to artwork"
+                onClick={() => {
+                  if (interactive.previewCanvas) {
+                    onCommitCanvas(interactive.previewCanvas, 'Applied Recolor edits');
+                    onClose();
+                  }
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 11. LEVELS ==================== */}
+        {tool === 'levels' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Input Levels
+              </div>
+              <canvas
+                ref={histCanvasRef}
+                className="w-full h-[84px] rounded-md border border-[var(--border-strong)] block bg-[#0D1017]"
+              />
+
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="w-16 text-[10.5px] text-[var(--text-muted)]">Shadows</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0, inWhite - 2)}
+                    value={inBlack}
+                    onChange={(e) => setInBlack(Number(e.target.value))}
+                    className="flex-1 accent-[#0EA5E9]"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={253}
+                    value={inBlack}
+                    onChange={(e) => setInBlack(Math.max(0, Math.min(inWhite - 2, Number(e.target.value) || 0)))}
+                    className="w-14 bg-[var(--bg-app)] border border-[var(--border-subtle)] rounded px-1.5 py-0.5 text-center font-mono-tabular text-[11px]"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-16 text-[10.5px] text-[var(--text-muted)]">Midtones</span>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={3.5}
+                    step={0.05}
+                    value={inGamma}
+                    onChange={(e) => setInGamma(Number(e.target.value))}
+                    className="flex-1 accent-[#0EA5E9]"
+                  />
+                  <input
+                    type="number"
+                    min={0.1}
+                    max={9.99}
+                    step={0.05}
+                    value={inGamma}
+                    onChange={(e) => setInGamma(Math.max(0.1, Math.min(9.99, Number(e.target.value) || 1)))}
+                    className="w-14 bg-[var(--bg-app)] border border-[var(--border-subtle)] rounded px-1.5 py-0.5 text-center font-mono-tabular text-[11px]"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-16 text-[10.5px] text-[var(--text-muted)]">Highlights</span>
+                  <input
+                    type="range"
+                    min={Math.min(255, inBlack + 2)}
+                    max={255}
+                    value={inWhite}
+                    onChange={(e) => setInWhite(Number(e.target.value))}
+                    className="flex-1 accent-[#0EA5E9]"
+                  />
+                  <input
+                    type="number"
+                    min={2}
+                    max={255}
+                    value={inWhite}
+                    onChange={(e) => setInWhite(Math.max(inBlack + 2, Math.min(255, Number(e.target.value) || 255)))}
+                    className="w-14 bg-[var(--bg-app)] border border-[var(--border-subtle)] rounded px-1.5 py-0.5 text-center font-mono-tabular text-[11px]"
+                  />
+                </div>
+              </div>
+
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] pt-1">
+                Output Levels
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] text-[var(--text-muted)] mb-0.5">
+                    Out Shadow ({outBlack})
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={254}
+                    value={outBlack}
+                    onChange={(e) => setOutBlack(Math.min(outWhite - 1, Number(e.target.value)))}
+                    className="w-full accent-[#0EA5E9]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-[var(--text-muted)] mb-0.5">
+                    Out Highlight ({outWhite})
+                  </label>
+                  <input
+                    type="range"
+                    min={1}
+                    max={255}
+                    value={outWhite}
+                    onChange={(e) => setOutWhite(Math.max(outBlack + 1, Number(e.target.value)))}
+                    className="w-full accent-[#0EA5E9]"
+                  />
+                </div>
+              </div>
+
+              {/* Live Hover RGB Info */}
+              <div className="pt-1">
+                <div className="text-[10.5px] text-[var(--text-muted)] mb-1">
+                  INFO · hover over the design
+                </div>
+                <div className="grid grid-cols-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] divide-x divide-[var(--border-subtle)] text-[11px] font-mono-tabular">
+                  <div className="p-2 space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[var(--text-secondary)]">
+                      <span
+                        className="w-3 h-3 rounded-xs border border-white/20 inline-block"
+                        style={{
+                          backgroundColor: interactive.levelsHoverRgb.before
+                            ? `rgb(${interactive.levelsHoverRgb.before.join(',')})`
+                            : 'transparent',
+                        }}
+                      />
+                      BEFORE
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[var(--text-muted)]">R</span>
+                      <span>{interactive.levelsHoverRgb.before?.[0] ?? '—'}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[var(--text-muted)]">G</span>
+                      <span>{interactive.levelsHoverRgb.before?.[1] ?? '—'}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[var(--text-muted)]">B</span>
+                      <span>{interactive.levelsHoverRgb.before?.[2] ?? '—'}</span>
+                    </div>
+                  </div>
+                  <div className="p-2 space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[var(--text-secondary)]">
+                      <span
+                        className="w-3 h-3 rounded-xs border border-white/20 inline-block"
+                        style={{
+                          backgroundColor: interactive.levelsHoverRgb.after
+                            ? `rgb(${interactive.levelsHoverRgb.after.join(',')})`
+                            : 'transparent',
+                        }}
+                      />
+                      AFTER
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[var(--text-muted)]">R</span>
+                      <span>{interactive.levelsHoverRgb.after?.[0] ?? '—'}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[var(--text-muted)]">G</span>
+                      <span>{interactive.levelsHoverRgb.after?.[1] ?? '—'}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[var(--text-muted)]">B</span>
+                      <span>{interactive.levelsHoverRgb.after?.[2] ?? '—'}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  data-tooltip="Automatically stretch shadow and highlight points to full tonal range"
+                  onClick={() => {
+                    if (!workingCanvas) return;
+                    const auto = computeAutoLevelsParams(workingCanvas);
+                    setInBlack(auto.inBlack);
+                    setInGamma(auto.inGamma);
+                    setInWhite(auto.inWhite);
+                    setOutBlack(auto.outBlack);
+                    setOutWhite(auto.outWhite);
+                  }}
+                  className="py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  <span>Auto</span>
+                </button>
+                <button
+                  type="button"
+                  data-tooltip="Reset all Levels sliders back to default"
+                  onClick={() => {
+                    setInBlack(0);
+                    setInGamma(1.0);
+                    setInWhite(255);
+                    setOutBlack(0);
+                    setOutWhite(255);
+                  }}
+                  className="py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-tooltip="Cancel Levels adjustments"
+                onClick={onClose}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!interactive.previewCanvas}
+                data-tooltip="Commit Levels tonal adjustment to artwork"
+                onClick={() => {
+                  if (interactive.previewCanvas) {
+                    onCommitCanvas(interactive.previewCanvas, 'Applied Levels adjustment');
+                    onClose();
+                  }
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 12. STRAY PIXEL FINDER ==================== */}
+        {tool === 'stray-pixels' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
+              <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={strayLines}
+                  onChange={(e) => setStrayLines(e.target.checked)}
+                  className="w-4 h-4 accent-[#2563EB]"
+                />
+                <span>Lines</span>
+              </label>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                  <span>FIND ISLANDS UP TO: {strayMaxPx} PIXELS</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={200}
+                  value={strayMaxPx}
+                  onChange={(e) => setStrayMaxPx(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                  <span>
+                    DISTANCE FROM ARTWORK: {strayMinDist === 0 ? 'ANY' : `${strayMinDist} PX`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={80}
+                  value={strayMinDist}
+                  onChange={(e) => setStrayMinDist(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                {interactive.strayIslands.length === 0
+                  ? 'No stray pixels found at this size.'
+                  : `Found ${interactive.strayIslands.length} stray pixel island${
+                      interactive.strayIslands.length === 1 ? '' : 's'
+                    }.`}
+              </div>
+              <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                Red outlines get removed, gray outlines are kept. Click any outline on the artwork to switch it between remove and keep.
+              </p>
+
+              <div>
+                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                  Tool
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    [
+                      { id: 'eraser', label: 'Eraser', icon: Eraser },
+                      { id: 'square', label: 'Square', icon: Square },
+                      { id: 'circle', label: 'Circle', icon: Circle },
+                      { id: 'custom', label: 'Custom', icon: Lasso },
+                    ] as const
+                  ).map((t) => {
+                    const Icon = t.icon;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        data-tooltip={`Use ${t.label} selector to toggle stray pixel islands`}
+                        onClick={() => onPatchInteractive({ strayBrushMode: t.id })}
+                        className={`py-1.5 px-1 rounded-md border text-[10.5px] inline-flex items-center justify-center gap-1 cursor-pointer ${
+                          interactive.strayBrushMode === t.id
+                            ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                            : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        <Icon className="w-3 h-3" />
+                        <span>{t.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-tooltip="Mark every detected stray island for removal (red)"
+                  onClick={() =>
+                    onPatchInteractive({
+                      strayRemoveIds: new Set(interactive.strayIslands.map((i) => i.id)),
+                    })
+                  }
+                  className="py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Select All
+                </button>
+                <button
+                  type="button"
+                  data-tooltip="Keep all detected stray islands (gray)"
+                  onClick={() => onPatchInteractive({ strayRemoveIds: new Set() })}
+                  className="py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Select None
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={!workingCanvas || interactive.strayRemoveIds.size === 0}
+              data-tooltip="Delete all red-selected stray pixel islands from the artwork"
+              onClick={() => {
+                if (!workingCanvas) return;
+                const cleaned = removeStrayIslands(
+                  workingCanvas,
+                  interactive.strayIslands,
+                  interactive.strayRemoveIds
+                );
+                onCommitCanvas(
+                  cleaned,
+                  `Removed ${interactive.strayRemoveIds.size} stray pixel islands`
+                );
+                onClose();
+              }}
+              className="w-full py-2.5 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
+            >
+              Remove Selected ({interactive.strayRemoveIds.size})
+            </button>
+          </div>
+        )}
+
+        {/* ==================== 13. DEFRINGE ==================== */}
+        {tool === 'defringe' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                <span>TOLERANCE: {defringeTol}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={200}
+                value={defringeTol}
+                onChange={(e) => setDefringeTol(Number(e.target.value))}
+                className="w-full accent-[#0EA5E9]"
+              />
+              <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                Removes light or dark edge halo pixels around transparent boundaries for clean DTF transfers.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-tooltip="Cancel Defringe preview"
+                onClick={onClose}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!interactive.previewCanvas}
+                data-tooltip="Commit defringed transparent edges to artwork"
+                onClick={() => {
+                  if (interactive.previewCanvas) {
+                    onCommitCanvas(interactive.previewCanvas, `Applied Defringe (${defringeTol}%)`);
+                    onClose();
+                  }
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 14. CLEANUP EDGES ==================== */}
+        {tool === 'cleanup-edges' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
+              <div className="flex items-center gap-4">
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cleanupPreview}
+                    onChange={(e) => setCleanupPreview(e.target.checked)}
+                    className="w-4 h-4 accent-[#2563EB]"
+                  />
+                  <span>Preview</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={interactive.compareOriginal}
+                    onChange={(e) => onPatchInteractive({ compareOriginal: e.target.checked })}
+                    className="w-4 h-4 accent-[#2563EB]"
+                  />
+                  <span>Compare</span>
+                </label>
+              </div>
+
+              {renderSelectionGrid()}
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Colors ({cleanupColors.length})
+                  </span>
+                  <button
+                    type="button"
+                    data-tooltip="Re-scan dominant artwork colors"
+                    onClick={() => {
+                      if (workingCanvas) setCleanupColors(extractDominantColors(workingCanvas, 8));
+                    }}
+                    className="text-[11px] text-sky-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Find again</span>
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {cleanupColors.map((hex) => (
+                    <div
+                      key={hex}
+                      className="relative w-7 h-7 rounded-md border border-white/20"
+                      style={{ backgroundColor: hex }}
+                    >
+                      <button
+                        type="button"
+                        aria-label={`Remove color ${hex}`}
+                        data-tooltip={`Exclude ${hex} from the edge cleanup palette`}
+                        onClick={() =>
+                          setCleanupColors((prev) => prev.filter((c) => c !== hex))
+                        }
+                        className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-black/85 text-white inline-flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                  <span>SMOOTHNESS: {cleanupSmooth} PX</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={12}
+                  value={cleanupSmooth}
+                  onChange={(e) => setCleanupSmooth(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                  <span>REMOVE SPECKS UP TO: {cleanupSpecks} PX</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1500}
+                  step={5}
+                  value={cleanupSpecks}
+                  onChange={(e) => setCleanupSpecks(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-tooltip="Cancel Cleanup Edges changes"
+                onClick={onClose}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!workingCanvas}
+                data-tooltip="Commit cleaned edges and palette snap to artwork"
+                onClick={() => {
+                  if (!workingCanvas) return;
+                  const mask =
+                    interactive.selectionMode === 'entire'
+                      ? null
+                      : buildSelectionMask(
+                          workingCanvas,
+                          interactive.selectionMode,
+                          interactive.selectionRegion
+                        );
+                  const res = applyCleanupEdges(
+                    workingCanvas,
+                    cleanupColors,
+                    cleanupSmooth,
+                    cleanupSpecks,
+                    mask
+                  );
+                  onCommitCanvas(res, 'Applied Cleanup Edges');
+                  onClose();
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 15. SMOOTH EDGE ==================== */}
+        {tool === 'smooth-edge' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                1. Select the Edge to Smooth
+              </div>
+              {renderSelectionGrid()}
+              <p className="text-[10.5px] text-[var(--text-muted)]">
+                Pick how to select, then draw on the design or smooth the entire artwork.
+              </p>
+
+              <div className="pt-1">
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                  <span>SMOOTHING STRENGTH: {smoothStrength} PX</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={12}
+                  value={smoothStrength}
+                  onChange={(e) => setSmoothStrength(Number(e.target.value))}
+                  className="w-full accent-[#0EA5E9]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-tooltip="Cancel Smooth Edge preview"
+                onClick={onClose}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!interactive.previewCanvas}
+                data-tooltip="Apply smoothed edges to artwork"
+                onClick={() => {
+                  if (interactive.previewCanvas) {
+                    onCommitCanvas(interactive.previewCanvas, `Smoothed edges (${smoothStrength}px)`);
+                    onClose();
+                  }
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 16. EFFECTS (ALL 17) ==================== */}
+        {tool === 'effects' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-1.5 max-h-[300px] overflow-y-auto pr-0.5">
+              {VISUAL_EFFECT_LIST.map((eff) => {
+                const active = selectedEffect === eff.id;
+                const thumb = effectThumbs[eff.id];
+                return (
+                  <button
+                    key={eff.id}
+                    type="button"
+                    data-tooltip={`${eff.label}: ${eff.desc}`}
+                    onClick={() => setSelectedEffect(eff.id)}
+                    className={`p-1.5 rounded-lg border text-center flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[var(--bg-selected)] border-[#38BDF8] ring-1 ring-[#38BDF8]'
+                        : 'bg-[var(--bg-card)] border-[var(--border-subtle)] hover:border-[var(--border-hover)]'
+                    }`}
+                  >
+                    <div className="w-full aspect-square rounded bg-transparency-grid overflow-hidden flex items-center justify-center p-1">
+                      {thumb ? (
+                        <img
+                          src={thumb}
+                          alt={eff.label}
+                          className="max-w-full max-h-full object-contain"
+                        />
+                      ) : (
+                        <Sparkles className="w-4 h-4 text-[var(--text-faint)]" />
+                      )}
+                    </div>
+                    <span className="text-[10px] leading-tight text-[var(--text-primary)] line-clamp-2">
+                      {eff.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedEffect && (
+              <div className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+                <div>
+                  <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                    <span>INTENSITY</span>
+                    <span className="font-mono-tabular">{effectIntensity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={100}
+                    value={effectIntensity}
+                    onChange={(e) => setEffectIntensity(Number(e.target.value))}
+                    className="w-full accent-[#0EA5E9]"
+                  />
+                </div>
+
+                {['foil', 'stencil', 'duotone', 'sticker-outline', 'retro-shadow'].includes(
+                  selectedEffect
+                ) && (
+                  <div className="flex items-center justify-between pt-0.5">
+                    <span className="text-[11px] text-[var(--text-muted)]">Effect Color</span>
+                    <div className="flex items-center gap-1.5">
+                      {['#FFFFFF', '#F59E0B', '#E2E8F0', '#EC4899', '#06B6D4'].map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          aria-label={`Effect color ${hex}`}
+                          data-tooltip={`Use ${hex} as the effect tint or outline color`}
+                          onClick={() => setEffectAccentHex(hex)}
+                          className={`w-5 h-5 rounded border cursor-pointer ${
+                            effectAccentHex.toUpperCase() === hex
+                              ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
+                              : 'border-neutral-500/70'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={effectAccentHex}
+                        onChange={(e) => setEffectAccentHex(e.target.value)}
+                        aria-label="Custom effect color"
+                        className="w-6 h-6 rounded border border-[var(--border-strong)] bg-transparent cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-tooltip="Cancel effect preview"
+                onClick={onClose}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!selectedEffect || !interactive.previewCanvas}
+                data-tooltip="Commit the selected visual effect permanently to the artwork"
+                onClick={() => {
+                  if (interactive.previewCanvas && selectedEffect) {
+                    const meta = VISUAL_EFFECT_LIST.find((e) => e.id === selectedEffect);
+                    onCommitCanvas(
+                      interactive.previewCanvas,
+                      `Applied ${meta?.label ?? selectedEffect} effect`
+                    );
+                    onClose();
+                  }
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
+              >
+                Commit
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 17. ADD MARK ==================== */}
+        {tool === 'add-mark' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Add a Mark
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {MARK_SYMBOLS.map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    data-tooltip={`Place a movable ${sym} mark onto the design`}
+                    onClick={() => handleAddMark(sym)}
+                    className="h-11 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#38BDF8] text-lg font-bold text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {sym}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div>
+                  <span className="block text-[10.5px] text-[var(--text-muted)] mb-1">
+                    Size ({selectedMark?.sizePct ?? markSizePct}%)
+                  </span>
+                  <input
+                    type="range"
+                    min={3}
+                    max={22}
+                    value={selectedMark?.sizePct ?? markSizePct}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setMarkSizePct(v);
+                      if (selectedMark) {
+                        onPatchInteractive({
+                          marks: interactive.marks.map((m) =>
+                            m.id === selectedMark.id ? { ...m, sizePct: v } : m
+                          ),
+                        });
+                      }
+                    }}
+                    className="w-full accent-[#0EA5E9]"
+                  />
+                </div>
+                <div className="flex flex-col items-end">
+                  <span className="text-[10.5px] text-[var(--text-muted)] mb-1">Color</span>
+                  <div className="flex items-center gap-1">
+                    {['#FFFFFF', '#000000'].map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        aria-label={`Mark color ${hex}`}
+                        data-tooltip={`Set mark color to ${hex === '#FFFFFF' ? 'white' : 'black'}`}
+                        onClick={() => {
+                          setMarkColor(hex);
+                          if (selectedMark) {
+                            onPatchInteractive({
+                              marks: interactive.marks.map((m) =>
+                                m.id === selectedMark.id ? { ...m, color: hex } : m
+                              ),
+                            });
+                          }
+                        }}
+                        className="w-6 h-6 rounded border border-neutral-500 cursor-pointer"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={selectedMark?.color ?? markColor}
+                      onChange={(e) => {
+                        setMarkColor(e.target.value);
+                        if (selectedMark) {
+                          onPatchInteractive({
+                            marks: interactive.marks.map((m) =>
+                              m.id === selectedMark.id ? { ...m, color: e.target.value } : m
+                            ),
+                          });
+                        }
+                      }}
+                      aria-label="Custom mark color"
+                      className="w-6 h-6 rounded border border-[var(--border-strong)] bg-transparent cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                  Marks on This Design
+                </div>
+                {interactive.marks.length === 0 ? (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    No marks yet. Pick one above, then drag it anywhere on the canvas.
+                  </p>
+                ) : (
+                  <div className="space-y-1 max-h-28 overflow-y-auto">
+                    {interactive.marks.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`px-2.5 py-1.5 rounded-md border flex items-center justify-between ${
+                          m.id === interactive.selectedMarkId
+                            ? 'bg-[var(--bg-selected)] border-[#38BDF8]'
+                            : 'bg-[var(--bg-item)] border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          data-tooltip={`Select ${m.symbol} mark to resize or recolor`}
+                          onClick={() => onPatchInteractive({ selectedMarkId: m.id })}
+                          className="flex-1 text-left font-medium text-[var(--text-primary)] cursor-pointer"
+                        >
+                          {m.symbol} · {Math.round(m.x * 100)}%, {Math.round(m.y * 100)}%
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${m.symbol} mark`}
+                          data-tooltip={`Delete this ${m.symbol} mark`}
+                          onClick={() =>
+                            onPatchInteractive({
+                              marks: interactive.marks.filter((item) => item.id !== m.id),
+                            })
+                          }
+                          className="p-1 text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-tooltip="Discard placed marks"
+                onClick={onClose}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={interactive.marks.length === 0 || !interactive.previewCanvas}
+                data-tooltip="Bake all placed marks onto the artwork"
+                onClick={() => {
+                  if (interactive.previewCanvas) {
+                    onCommitCanvas(
+                      interactive.previewCanvas,
+                      `Added ${interactive.marks.length} mark${interactive.marks.length === 1 ? '' : 's'}`
+                    );
+                    onClose();
+                  }
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 18. MOVE ELEMENT ==================== */}
+        {tool === 'move-element' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                1. Select What to Move
+              </div>
+              {renderSelectionGrid({ excludeEntire: true })}
+              <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                {interactive.selectionRegion
+                  ? 'Selection active! Drag inside the blue box on the artwork or use the nudge arrows below to reposition it.'
+                  : 'Pick how to select above, then draw or click on the artwork to select an element.'}
+              </p>
+
+              {interactive.selectionRegion && (
+                <div className="pt-1 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label="Nudge left"
+                      data-tooltip="Nudge selected element left"
+                      onClick={() =>
+                        onPatchInteractive({
+                          moveOffset: {
+                            dx: interactive.moveOffset.dx - 0.02,
+                            dy: interactive.moveOffset.dy,
+                          },
+                        })
+                      }
+                      className="p-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-item)] cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Nudge up"
+                      data-tooltip="Nudge selected element up"
+                      onClick={() =>
+                        onPatchInteractive({
+                          moveOffset: {
+                            dx: interactive.moveOffset.dx,
+                            dy: interactive.moveOffset.dy - 0.02,
+                          },
+                        })
+                      }
+                      className="p-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-item)] cursor-pointer"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Nudge down"
+                      data-tooltip="Nudge selected element down"
+                      onClick={() =>
+                        onPatchInteractive({
+                          moveOffset: {
+                            dx: interactive.moveOffset.dx,
+                            dy: interactive.moveOffset.dy + 0.02,
+                          },
+                        })
+                      }
+                      className="p-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-item)] cursor-pointer"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Nudge right"
+                      data-tooltip="Nudge selected element right"
+                      onClick={() =>
+                        onPatchInteractive({
+                          moveOffset: {
+                            dx: interactive.moveOffset.dx + 0.02,
+                            dy: interactive.moveOffset.dy,
+                          },
+                        })
+                      }
+                      className="p-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-item)] cursor-pointer"
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    data-tooltip="Clear current selection and start over"
+                    onClick={() => {
+                      onPatchInteractive({
+                        selectionRegion: null,
+                        moveOffset: { dx: 0, dy: 0 },
+                        previewCanvas: null,
+                      });
+                      onNotify('Selection cleared');
+                    }}
+                    className="px-2 py-1 rounded border border-[var(--border-strong)] text-[11px] text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    Clear Selection
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-tooltip="Cancel Move Element"
+                onClick={onClose}
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!interactive.previewCanvas}
+                data-tooltip="Apply the moved element position permanently"
+                onClick={() => {
+                  if (interactive.previewCanvas) {
+                    onCommitCanvas(interactive.previewCanvas, 'Moved selected element');
+                    onClose();
+                  }
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

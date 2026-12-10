@@ -1,0 +1,6 @@
+{
+  "name": "PressReady DTF Studio",
+  "description": "Direct-to-film transfer design recreation with preserved transparent layers, dark-area halftone softening, 300 DPI actual-size output, and white/black shirt variations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

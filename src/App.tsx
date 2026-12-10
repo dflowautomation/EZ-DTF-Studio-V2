@@ -1,0 +1,1320 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FileArchive, PanelLeft, SlidersHorizontal } from 'lucide-react';
+import { ButtonHoverTooltip } from './components/ButtonHoverTooltip';
+import { CanvasStage } from './components/CanvasStage';
+import { LeftSidebar } from './components/LeftSidebar';
+import { MockupPreviewStage } from './components/MockupPreviewStage';
+import { PrepToolPopover } from './components/PrepToolPopover';
+import { PrintSpecsView, type DesignSpecSummary } from './components/PrintSpecsView';
+import { RightInspector } from './components/RightInspector';
+import { SettingsMenu } from './components/SettingsMenu';
+import { loadCroppedSource, renderDtfTransfer } from './dtf/dtfEngine';
+import {
+  canvasToPngBlobUrl,
+  cloneCanvas,
+  flattenImageToColor,
+  loadExactCanvas,
+} from './dtf/prepEngine';
+import {
+  INITIAL_PREP_INTERACTIVE_STATE,
+  type PrepInteractiveState,
+} from './dtf/prepStateTypes';
+import {
+  exportAllDesignsProductionZip,
+  exportCompositePng300Dpi,
+  exportDesignBundleZip,
+  exportLayeredPsd300Dpi,
+  exportSingleLayerPng300Dpi,
+} from './dtf/exporters';
+import { APPAREL_CATALOG, type ApparelType } from './dtf/apparelCatalog';
+import {
+  BUILTIN_DESIGNS,
+  getDefaultHalftoneSettings,
+  getGarmentSizeSpec,
+  type AppTheme,
+  type CanvasBgPreset,
+  type DesignAsset,
+  type DesignKind,
+  type DtfRenderResult,
+  type GarmentFit,
+  type GarmentSize,
+  type GarmentVariation,
+  type HalftoneSettings,
+  type LayerOverride,
+  type MeasurementUnit,
+  type PrepToolId,
+  type SurfacePreviewMode,
+  type WorkspaceTab,
+} from './dtf/types';
+
+interface DesignSnapshot {
+  sourceUrl: string;
+  kind: DesignKind;
+  preserveExactCanvas?: boolean;
+  vectorSvg?: string;
+}
+
+const PREVIEW_WORKING_WIDTH = 1120;
+
+export default function App() {
+  const [designs, setDesigns] = useState<DesignAsset[]>(BUILTIN_DESIGNS);
+  const [activeDesignId, setActiveDesignId] = useState<string>(BUILTIN_DESIGNS[0].id);
+  const [variation, setVariation] = useState<GarmentVariation>('white');
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('mockup');
+  const [surfaceMode, setSurfaceMode] = useState<SurfacePreviewMode>('garment');
+  const [apparelId, setApparelId] = useState<ApparelType>('tshirt');
+  const [garmentFit, setGarmentFit] = useState<GarmentFit>('standard');
+  const [garmentSize, setGarmentSize] = useState<GarmentSize>('L');
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    try {
+      const saved = window.localStorage.getItem('ezdtf_theme');
+      return saved === 'light' || saved === 'dark' ? saved : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const [unit, setUnit] = useState<MeasurementUnit>(() => {
+    try {
+      const saved = window.localStorage.getItem('ezdtf_unit');
+      return saved === 'cm' || saved === 'in' ? saved : 'in';
+    } catch {
+      return 'in';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem('ezdtf_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('ezdtf_unit', unit);
+    } catch {
+      // ignore storage errors
+    }
+  }, [unit]);
+
+  const [settingsByDesign, setSettingsByDesign] = useState<Record<string, HalftoneSettings>>(() => {
+    const initial: Record<string, HalftoneSettings> = {};
+    for (const d of BUILTIN_DESIGNS) {
+      initial[d.id] = getDefaultHalftoneSettings(d.kind);
+    }
+    return initial;
+  });
+
+  const [widthByDesign, setWidthByDesign] = useState<Record<string, number>>(() => {
+    const defaultSizeWidth = getGarmentSizeSpec('standard', 'L').printWidthInches;
+    const initial: Record<string, number> = {};
+    for (const d of BUILTIN_DESIGNS) {
+      initial[d.id] = defaultSizeWidth;
+    }
+    return initial;
+  });
+
+  const [aspectByDesign, setAspectByDesign] = useState<Record<string, number>>({
+    'happy-movers': 1.56,
+    'twin-masks': 1.18,
+  });
+
+  const [layerOverridesByKey, setLayerOverridesByKey] = useState<
+    Record<string, Record<string, LayerOverride>>
+  >({});
+
+  const [soloLayerId, setSoloLayerId] = useState<string | null>(null);
+  const [whiteResult, setWhiteResult] = useState<DtfRenderResult | null>(null);
+  const [blackResult, setBlackResult] = useState<DtfRenderResult | null>(null);
+  const [isRendering, setIsRendering] = useState<boolean>(false);
+  const [exportingLabel, setExportingLabel] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [mobileDrawer, setMobileDrawer] = useState<'left' | 'right' | null>(null);
+
+  // Printer Growth Left-Panel DTF Prep state
+  const [canvasBgPreset, setCanvasBgPreset] = useState<CanvasBgPreset>('white');
+  const [canvasBgCustomHex, setCanvasBgCustomHex] = useState<string>('#1E293B');
+  const [prepInteractive, setPrepInteractive] = useState<PrepInteractiveState>(
+    INITIAL_PREP_INTERACTIVE_STATE
+  );
+  const [rawSourceCanvas, setRawSourceCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [exactSourceCanvas, setExactSourceCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [lastPickedColor, setLastPickedColor] = useState<{
+    hex: string;
+    rgb: [number, number, number];
+    seed: { x: number; y: number };
+  } | null>(null);
+  const [historyByDesign, setHistoryByDesign] = useState<
+    Record<string, { past: DesignSnapshot[]; future: DesignSnapshot[] }>
+  >({});
+
+  const renderSeqRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!mobileDrawer && !prepInteractive.activeTool) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (prepInteractive.activeTool) {
+          setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE);
+        } else {
+          setMobileDrawer(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileDrawer, prepInteractive.activeTool]);
+
+  useEffect(() => {
+    if (workspaceTab === 'specs') {
+      setMobileDrawer(null);
+      setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE);
+    }
+  }, [workspaceTab]);
+
+  const activeDesign = useMemo<DesignAsset | null>(
+    () => designs.find((d) => d.id === activeDesignId) ?? designs[0] ?? null,
+    [designs, activeDesignId]
+  );
+
+  const activeApparel = useMemo(
+    () => APPAREL_CATALOG.find((a) => a.id === apparelId) ?? APPAREL_CATALOG[0],
+    [apparelId]
+  );
+
+  const activeSettings = activeDesign
+    ? settingsByDesign[activeDesign.id] ?? getDefaultHalftoneSettings(activeDesign.kind)
+    : getDefaultHalftoneSettings('shaded-illustration');
+  const activeWidthInches = activeDesign
+    ? widthByDesign[activeDesign.id] ?? activeDesign.defaultWidthInches
+    : getGarmentSizeSpec(garmentFit, garmentSize).printWidthInches;
+  const activeAspect = activeDesign ? aspectByDesign[activeDesign.id] ?? 1.4 : 1.4;
+  const activeHeightInches = activeWidthInches / activeAspect;
+  const activeExportWidthPx = Math.round(activeWidthInches * 300);
+  const activeExportHeightPx = Math.round(activeHeightInches * 300);
+
+  const handleChangeGarmentFit = useCallback(
+    (nextFit: GarmentFit) => {
+      setGarmentFit(nextFit);
+      if (!activeDesign) return;
+      const spec = getGarmentSizeSpec(nextFit, garmentSize);
+      setWidthByDesign((prev) => ({ ...prev, [activeDesign.id]: spec.printWidthInches }));
+    },
+    [activeDesign, garmentSize]
+  );
+
+  const handleChangeGarmentSize = useCallback(
+    (nextSize: GarmentSize) => {
+      setGarmentSize(nextSize);
+      if (!activeDesign) return;
+      const spec = getGarmentSizeSpec(garmentFit, nextSize);
+      setWidthByDesign((prev) => ({ ...prev, [activeDesign.id]: spec.printWidthInches }));
+    },
+    [activeDesign, garmentFit]
+  );
+
+  const activeLayerKey = activeDesign ? `${activeDesign.id}:${variation}` : '';
+  const whiteLayerKey = activeDesign ? `${activeDesign.id}:white` : '';
+  const blackLayerKey = activeDesign ? `${activeDesign.id}:black` : '';
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 4200);
+  }, []);
+
+  // Preload true cropped aspect ratios for all loaded designs
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all(
+      designs.map(async (d) => {
+        try {
+          const cropped = await loadCroppedSource(d.sourceUrl, Boolean(d.preserveExactCanvas));
+          return [d.id, cropped.aspectRatio] as const;
+        } catch {
+          return null;
+        }
+      })
+    ).then((pairs) => {
+      if (cancelled) return;
+      setAspectByDesign((prev) => {
+        const next = { ...prev };
+        for (const p of pairs) {
+          if (p) next[p[0]] = p[1];
+        }
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [designs]);
+
+  // Load exact raw canvas for active design so left-panel prep tools always have crisp pixel data
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeDesign) {
+      setRawSourceCanvas(null);
+      setExactSourceCanvas(null);
+      return;
+    }
+    loadExactCanvas(activeDesign.sourceUrl)
+      .then((c) => {
+        if (cancelled) return;
+        setRawSourceCanvas(c);
+        setExactSourceCanvas(activeDesign.preserveExactCanvas ? c : null);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRawSourceCanvas(null);
+          setExactSourceCanvas(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDesign]);
+
+  // Clear solo isolate & close active prep tool when switching designs
+  useEffect(() => {
+    setSoloLayerId(null);
+    setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE);
+  }, [activeDesign?.id]);
+
+  useEffect(() => {
+    setSoloLayerId(null);
+  }, [variation]);
+
+  const buildEffectiveOverrides = useCallback(
+    (
+      base: Record<string, LayerOverride>,
+      currentLayers: DtfRenderResult['layers'] | undefined,
+      soloId: string | null
+    ): Record<string, LayerOverride> => {
+      if (!soloId || !currentLayers) return base;
+      const soloMap: Record<string, LayerOverride> = {};
+      for (const layer of currentLayers) {
+        soloMap[layer.id] = {
+          visible: layer.id === soloId,
+          opacity: base[layer.id]?.opacity ?? 100,
+        };
+      }
+      return soloMap;
+    },
+    []
+  );
+
+  // Render active design (both White Shirt & Black Shirt variations) smoothly on change
+  useEffect(() => {
+    const seq = ++renderSeqRef.current;
+    if (!activeDesign) {
+      setWhiteResult(null);
+      setBlackResult(null);
+      setIsRendering(false);
+      return;
+    }
+    setIsRendering(true);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const whiteBaseOverrides = layerOverridesByKey[whiteLayerKey] ?? {};
+        const blackBaseOverrides = layerOverridesByKey[blackLayerKey] ?? {};
+
+        const whiteEffOverrides =
+          variation === 'white'
+            ? buildEffectiveOverrides(whiteBaseOverrides, whiteResult?.layers, soloLayerId)
+            : whiteBaseOverrides;
+        const blackEffOverrides =
+          variation === 'black'
+            ? buildEffectiveOverrides(blackBaseOverrides, blackResult?.layers, soloLayerId)
+            : blackBaseOverrides;
+
+        // Render active variation first for crisp perceived latency, then companion variation
+        if (variation === 'white') {
+          const wRes = await renderDtfTransfer({
+            design: activeDesign,
+            variation: 'white',
+            settings: activeSettings,
+            widthInches: activeWidthInches,
+            dpi: 300,
+            maxWorkingWidth: PREVIEW_WORKING_WIDTH,
+            layerOverrides: whiteEffOverrides,
+          });
+          if (renderSeqRef.current !== seq) return;
+          setWhiteResult(wRes);
+          setAspectByDesign((prev) =>
+            Math.abs((prev[activeDesign.id] ?? 0) - wRes.aspectRatio) > 0.002
+              ? { ...prev, [activeDesign.id]: wRes.aspectRatio }
+              : prev
+          );
+
+          const bRes = await renderDtfTransfer({
+            design: activeDesign,
+            variation: 'black',
+            settings: activeSettings,
+            widthInches: activeWidthInches,
+            dpi: 300,
+            maxWorkingWidth: PREVIEW_WORKING_WIDTH,
+            layerOverrides: blackEffOverrides,
+          });
+          if (renderSeqRef.current !== seq) return;
+          setBlackResult(bRes);
+        } else {
+          const bRes = await renderDtfTransfer({
+            design: activeDesign,
+            variation: 'black',
+            settings: activeSettings,
+            widthInches: activeWidthInches,
+            dpi: 300,
+            maxWorkingWidth: PREVIEW_WORKING_WIDTH,
+            layerOverrides: blackEffOverrides,
+          });
+          if (renderSeqRef.current !== seq) return;
+          setBlackResult(bRes);
+          setAspectByDesign((prev) =>
+            Math.abs((prev[activeDesign.id] ?? 0) - bRes.aspectRatio) > 0.002
+              ? { ...prev, [activeDesign.id]: bRes.aspectRatio }
+              : prev
+          );
+
+          const wRes = await renderDtfTransfer({
+            design: activeDesign,
+            variation: 'white',
+            settings: activeSettings,
+            widthInches: activeWidthInches,
+            dpi: 300,
+            maxWorkingWidth: PREVIEW_WORKING_WIDTH,
+            layerOverrides: whiteEffOverrides,
+          });
+          if (renderSeqRef.current !== seq) return;
+          setWhiteResult(wRes);
+        }
+      } catch (err) {
+        console.error('DTF render error:', err);
+      } finally {
+        if (renderSeqRef.current === seq) {
+          setIsRendering(false);
+        }
+      }
+    }, 60);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeDesign,
+    variation,
+    activeSettings,
+    activeWidthInches,
+    layerOverridesByKey,
+    soloLayerId,
+  ]);
+
+  const activeResult = variation === 'white' ? whiteResult : blackResult;
+
+  const handleUpdateSettings = (patch: Partial<HalftoneSettings>) => {
+    if (!activeDesign) return;
+    setSettingsByDesign((prev) => ({
+      ...prev,
+      [activeDesign.id]: {
+        ...(prev[activeDesign.id] ?? getDefaultHalftoneSettings(activeDesign.kind)),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleResetSettings = () => {
+    if (!activeDesign) return;
+    setSettingsByDesign((prev) => ({
+      ...prev,
+      [activeDesign.id]: getDefaultHalftoneSettings(activeDesign.kind),
+    }));
+  };
+
+  const handleToggleLayerVisible = (layerId: string) => {
+    setSoloLayerId(null);
+    const currentLayer = activeResult?.layers.find((l) => l.id === layerId);
+    if (!currentLayer) return;
+
+    setLayerOverridesByKey((prev) => {
+      const existing = prev[activeLayerKey] ?? {};
+      const currVis = existing[layerId]?.visible ?? currentLayer.defaultVisible;
+      const currOp = existing[layerId]?.opacity ?? 100;
+      return {
+        ...prev,
+        [activeLayerKey]: {
+          ...existing,
+          [layerId]: { visible: !currVis, opacity: currOp },
+        },
+      };
+    });
+  };
+
+  const handleChangeLayerOpacity = (layerId: string, opacity: number) => {
+    const currentLayer = activeResult?.layers.find((l) => l.id === layerId);
+    if (!currentLayer) return;
+
+    setLayerOverridesByKey((prev) => {
+      const existing = prev[activeLayerKey] ?? {};
+      const currVis = existing[layerId]?.visible ?? currentLayer.defaultVisible;
+      return {
+        ...prev,
+        [activeLayerKey]: {
+          ...existing,
+          [layerId]: { visible: currVis, opacity },
+        },
+      };
+    });
+  };
+
+  const handleToggleSoloLayer = (layerId: string) => {
+    setSoloLayerId((prev) => (prev === layerId ? null : layerId));
+  };
+
+  const handleResetLayers = () => {
+    setSoloLayerId(null);
+    setLayerOverridesByKey((prev) => {
+      const next = { ...prev };
+      delete next[activeLayerKey];
+      return next;
+    });
+  };
+
+  const handleUploadDesign = (file: File) => {
+    const objectUrl = URL.createObjectURL(file);
+    const cleanName = file.name.replace(/\.[^.]+$/, '');
+    const id = `custom-${Date.now()}`;
+    const newDesign: DesignAsset = {
+      id,
+      name: cleanName,
+      shortName: cleanName.slice(0, 24),
+      fileSlug: cleanName.replace(/[^a-z0-9]+/gi, '_'),
+      sourceUrl: objectUrl,
+      kind: 'full-color',
+      defaultWidthInches: 10.0,
+      notes: 'Custom uploaded artwork prepared for 300 DPI direct-to-film printing.',
+      isCustomUpload: true,
+      preserveExactCanvas: true,
+    };
+
+    setDesigns((prev) => [...prev, newDesign]);
+    setSettingsByDesign((prev) => ({
+      ...prev,
+      [id]: getDefaultHalftoneSettings('full-color'),
+    }));
+    setWidthByDesign((prev) => ({ ...prev, [id]: 10.0 }));
+    setActiveDesignId(id);
+    setWorkspaceTab('studio');
+    showToast(`Loaded "${cleanName}" for 300 DPI DTF preparation`);
+  };
+
+  // --- Printer Growth Left-Panel Prep Tool Handlers ---
+  const prepBaseCanvas = useMemo(() => {
+    if (!activeDesign) return null;
+    if (activeDesign.preserveExactCanvas && exactSourceCanvas) return exactSourceCanvas;
+    return activeResult?.compositeCanvas ?? rawSourceCanvas;
+  }, [activeDesign, exactSourceCanvas, activeResult?.compositeCanvas, rawSourceCanvas]);
+
+  const handlePatchPrepInteractive = useCallback((patch: Partial<PrepInteractiveState>) => {
+    setPrepInteractive((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleOpenPrepTool = useCallback(
+    (tool: PrepToolId) => {
+      if (!activeDesign) return;
+      if (prepInteractive.activeTool === tool) {
+        setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE);
+        return;
+      }
+      setPrepInteractive({
+        ...INITIAL_PREP_INTERACTIVE_STATE,
+        activeTool: tool,
+      });
+      setWorkspaceTab('studio');
+      setMobileDrawer(null);
+    },
+    [activeDesign, prepInteractive.activeTool]
+  );
+
+  const handleCommitPrepCanvas = useCallback(
+    async (
+      canvas: HTMLCanvasElement,
+      toastLabel: string,
+      extra?: { vectorSvg?: string }
+    ) => {
+      if (!activeDesign) return;
+      try {
+        const nextUrl = await canvasToPngBlobUrl(canvas);
+        const currentSnap: DesignSnapshot = {
+          sourceUrl: activeDesign.sourceUrl,
+          kind: activeDesign.kind,
+          preserveExactCanvas: activeDesign.preserveExactCanvas,
+          vectorSvg: activeDesign.vectorSvg,
+        };
+
+        setHistoryByDesign((prev) => {
+          const entry = prev[activeDesign.id] ?? { past: [], future: [] };
+          return {
+            ...prev,
+            [activeDesign.id]: {
+              past: [...entry.past.slice(-19), currentSnap],
+              future: [],
+            },
+          };
+        });
+
+        setDesigns((prev) =>
+          prev.map((d) =>
+            d.id === activeDesign.id
+              ? {
+                  ...d,
+                  sourceUrl: nextUrl,
+                  kind: 'full-color',
+                  preserveExactCanvas: true,
+                  vectorSvg: extra?.vectorSvg ?? d.vectorSvg,
+                }
+              : d
+          )
+        );
+        setAspectByDesign((prev) => ({
+          ...prev,
+          [activeDesign.id]: canvas.width / Math.max(1, canvas.height),
+        }));
+        showToast(toastLabel);
+      } catch (err) {
+        console.error('Commit prep canvas failed:', err);
+        showToast('Could not save artwork edit — please retry');
+      }
+    },
+    [activeDesign, showToast]
+  );
+
+  const activeHistory = activeDesign
+    ? historyByDesign[activeDesign.id] ?? { past: [], future: [] }
+    : { past: [], future: [] };
+
+  const handleUndoPrep = useCallback(() => {
+    if (!activeDesign || activeHistory.past.length === 0) return;
+    const prevSnap = activeHistory.past[activeHistory.past.length - 1];
+    const currentSnap: DesignSnapshot = {
+      sourceUrl: activeDesign.sourceUrl,
+      kind: activeDesign.kind,
+      preserveExactCanvas: activeDesign.preserveExactCanvas,
+      vectorSvg: activeDesign.vectorSvg,
+    };
+    setHistoryByDesign((prev) => {
+      const entry = prev[activeDesign.id] ?? { past: [], future: [] };
+      return {
+        ...prev,
+        [activeDesign.id]: {
+          past: entry.past.slice(0, -1),
+          future: [currentSnap, ...entry.future.slice(0, 19)],
+        },
+      };
+    });
+    setDesigns((prev) =>
+      prev.map((d) =>
+        d.id === activeDesign.id
+          ? {
+              ...d,
+              sourceUrl: prevSnap.sourceUrl,
+              kind: prevSnap.kind,
+              preserveExactCanvas: prevSnap.preserveExactCanvas,
+              vectorSvg: prevSnap.vectorSvg,
+            }
+          : d
+      )
+    );
+    showToast('Undid last artwork edit');
+  }, [activeDesign, activeHistory.past, showToast]);
+
+  const handleRedoPrep = useCallback(() => {
+    if (!activeDesign || activeHistory.future.length === 0) return;
+    const nextSnap = activeHistory.future[0];
+    const currentSnap: DesignSnapshot = {
+      sourceUrl: activeDesign.sourceUrl,
+      kind: activeDesign.kind,
+      preserveExactCanvas: activeDesign.preserveExactCanvas,
+      vectorSvg: activeDesign.vectorSvg,
+    };
+    setHistoryByDesign((prev) => {
+      const entry = prev[activeDesign.id] ?? { past: [], future: [] };
+      return {
+        ...prev,
+        [activeDesign.id]: {
+          past: [...entry.past.slice(-19), currentSnap],
+          future: entry.future.slice(1),
+        },
+      };
+    });
+    setDesigns((prev) =>
+      prev.map((d) =>
+        d.id === activeDesign.id
+          ? {
+              ...d,
+              sourceUrl: nextSnap.sourceUrl,
+              kind: nextSnap.kind,
+              preserveExactCanvas: nextSnap.preserveExactCanvas,
+              vectorSvg: nextSnap.vectorSvg,
+            }
+          : d
+      )
+    );
+    showToast('Redid artwork edit');
+  }, [activeDesign, activeHistory.future, showToast]);
+
+  const handleFlattenToColor = useCallback(
+    (hexColor: string | null) => {
+      if (!prepBaseCanvas) return;
+      const flattened = hexColor
+        ? flattenImageToColor(prepBaseCanvas, hexColor)
+        : cloneCanvas(prepBaseCanvas);
+      handleCommitPrepCanvas(
+        flattened,
+        hexColor ? `Flattened artwork onto ${hexColor}` : 'Kept transparent background'
+      );
+    },
+    [prepBaseCanvas, handleCommitPrepCanvas]
+  );
+
+  const handleChangeCanvasBg = useCallback(
+    (preset: CanvasBgPreset, customHex?: string) => {
+      setCanvasBgPreset(preset);
+      if (customHex) setCanvasBgCustomHex(customHex);
+      if (preset === 'transparency') {
+        setSurfaceMode('transparency');
+      } else {
+        setSurfaceMode('garment');
+      }
+      if (workspaceTab !== 'studio') {
+        setWorkspaceTab('studio');
+      }
+    },
+    [workspaceTab]
+  );
+
+  const handleDownloadVectorSvg = useCallback(() => {
+    if (!activeDesign?.vectorSvg) return;
+    const blob = new Blob([activeDesign.vectorSvg], { type: 'image/svg+xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeDesign.fileSlug}_vector.svg`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Downloaded ${activeDesign.fileSlug}_vector.svg`);
+  }, [activeDesign, showToast]);
+
+  const handleDeleteDesign = (designId: string) => {
+    const idx = designs.findIndex((d) => d.id === designId);
+    if (idx === -1) return;
+    const target = designs[idx];
+
+    const remaining = designs.filter((d) => d.id !== designId);
+
+    if (activeDesignId === designId) {
+      const nextActive = remaining[Math.max(0, idx - 1)] ?? remaining[0] ?? null;
+      setActiveDesignId(nextActive ? nextActive.id : '');
+    }
+
+    setDesigns(remaining);
+    setSettingsByDesign((prev) => {
+      const next = { ...prev };
+      delete next[designId];
+      return next;
+    });
+    setWidthByDesign((prev) => {
+      const next = { ...prev };
+      delete next[designId];
+      return next;
+    });
+    setAspectByDesign((prev) => {
+      const next = { ...prev };
+      delete next[designId];
+      return next;
+    });
+    setLayerOverridesByKey((prev) => {
+      const next = { ...prev };
+      delete next[`${designId}:white`];
+      delete next[`${designId}:black`];
+      return next;
+    });
+
+    if (target.sourceUrl.startsWith('blob:')) {
+      window.setTimeout(() => URL.revokeObjectURL(target.sourceUrl), 1000);
+    }
+    showToast(`Removed "${target.shortName}"`);
+  };
+
+  // Export handlers (always at full exact 300 DPI actual print dimensions!)
+  const runExport = async (task: () => Promise<void>, successMessage: string) => {
+    try {
+      await task();
+      showToast(successMessage);
+    } catch (err) {
+      console.error('Export failed:', err);
+      showToast('Export failed — please retry');
+    } finally {
+      setExportingLabel(null);
+    }
+  };
+
+  const handleExportVariationPng = (targetVariation: GarmentVariation) => {
+    if (!activeDesign) return;
+    const key = `${activeDesign.id}:${targetVariation}`;
+    runExport(
+      () =>
+        exportCompositePng300Dpi({
+          design: activeDesign,
+          variation: targetVariation,
+          settings: activeSettings,
+          widthInches: activeWidthInches,
+          layerOverrides: layerOverridesByKey[key] ?? {},
+          onProgress: setExportingLabel,
+        }),
+      `Downloaded 300 DPI PNG (${activeExportWidthPx} × ${activeExportHeightPx} px)`
+    );
+  };
+
+  const handleExportVariationPsd = (targetVariation: GarmentVariation) => {
+    if (!activeDesign) return;
+    const key = `${activeDesign.id}:${targetVariation}`;
+    runExport(
+      () =>
+        exportLayeredPsd300Dpi({
+          design: activeDesign,
+          variation: targetVariation,
+          settings: activeSettings,
+          widthInches: activeWidthInches,
+          layerOverrides: layerOverridesByKey[key] ?? {},
+          onProgress: setExportingLabel,
+        }),
+      `Downloaded 300 DPI Layered PSD (${targetVariation === 'white' ? 'White' : 'Black'} Shirt)`
+    );
+  };
+
+  const handleDownloadSingleLayer = (layerId: string) => {
+    if (!activeDesign) return;
+    runExport(
+      () =>
+        exportSingleLayerPng300Dpi({
+          design: activeDesign,
+          variation,
+          settings: activeSettings,
+          widthInches: activeWidthInches,
+          layerId,
+          layerOverrides: layerOverridesByKey[activeLayerKey] ?? {},
+          onProgress: setExportingLabel,
+        }),
+      'Downloaded isolated 300 DPI transparent layer PNG'
+    );
+  };
+
+  const handleExportDesignBundle = (designId: string) => {
+    const targetDesign = designs.find((d) => d.id === designId);
+    if (!targetDesign) return;
+    runExport(
+      () =>
+        exportDesignBundleZip({
+          design: targetDesign,
+          settings:
+            settingsByDesign[designId] ?? getDefaultHalftoneSettings(targetDesign.kind),
+          widthInches: widthByDesign[designId] ?? targetDesign.defaultWidthInches,
+          whiteOverrides: layerOverridesByKey[`${designId}:white`] ?? {},
+          blackOverrides: layerOverridesByKey[`${designId}:black`] ?? {},
+          onProgress: setExportingLabel,
+        }),
+      `Downloaded White + Black Shirt 300 DPI ZIP for ${targetDesign.shortName}`
+    );
+  };
+
+  const handleExportDesignFileFromSpecs = (
+    designId: string,
+    targetVariation: GarmentVariation,
+    format: 'png' | 'psd'
+  ) => {
+    const targetDesign = designs.find((d) => d.id === designId);
+    if (!targetDesign) return;
+    const dSettings =
+      settingsByDesign[designId] ?? getDefaultHalftoneSettings(targetDesign.kind);
+    const dWidth = widthByDesign[designId] ?? targetDesign.defaultWidthInches;
+    const overrides = layerOverridesByKey[`${designId}:${targetVariation}`] ?? {};
+
+    if (format === 'png') {
+      runExport(
+        () =>
+          exportCompositePng300Dpi({
+            design: targetDesign,
+            variation: targetVariation,
+            settings: dSettings,
+            widthInches: dWidth,
+            layerOverrides: overrides,
+            onProgress: setExportingLabel,
+          }),
+        `Downloaded 300 DPI PNG for ${targetDesign.shortName} (${targetVariation} shirt)`
+      );
+    } else {
+      runExport(
+        () =>
+          exportLayeredPsd300Dpi({
+            design: targetDesign,
+            variation: targetVariation,
+            settings: dSettings,
+            widthInches: dWidth,
+            layerOverrides: overrides,
+            onProgress: setExportingLabel,
+          }),
+        `Downloaded 300 DPI Layered PSD for ${targetDesign.shortName} (${targetVariation} shirt)`
+      );
+    }
+  };
+
+  const handleExportAllBundle = () => {
+    if (designs.length === 0) return;
+    runExport(
+      () =>
+        exportAllDesignsProductionZip({
+          items: designs.map((d) => ({
+            design: d,
+            settings: settingsByDesign[d.id] ?? getDefaultHalftoneSettings(d.kind),
+            widthInches: widthByDesign[d.id] ?? d.defaultWidthInches,
+            whiteOverrides: layerOverridesByKey[`${d.id}:white`] ?? {},
+            blackOverrides: layerOverridesByKey[`${d.id}:black`] ?? {},
+          })),
+          onProgress: setExportingLabel,
+        }),
+      `Exported complete 300 DPI bundle (${designs.length} designs × White & Black shirts)`
+    );
+  };
+
+  const specSummaries: DesignSpecSummary[] = useMemo(
+    () =>
+      designs.map((d) => {
+        const wIn = widthByDesign[d.id] ?? d.defaultWidthInches;
+        const aspect = aspectByDesign[d.id] ?? 1.4;
+        const hIn = wIn / aspect;
+        const dSettings = settingsByDesign[d.id] ?? getDefaultHalftoneSettings(d.kind);
+        const isCurrent = d.id === activeDesign?.id;
+
+        return {
+          design: d,
+          widthInches: wIn,
+          heightInches: hIn,
+          exportWidthPx: Math.round(wIn * 300),
+          exportHeightPx: Math.round(hIn * 300),
+          settings: dSettings,
+          whiteLayersCount:
+            isCurrent && whiteResult
+              ? whiteResult.layers.length
+              : d.kind === 'typographic-graphic'
+              ? 4
+              : 4,
+          blackLayersCount:
+            isCurrent && blackResult
+              ? blackResult.layers.length
+              : dSettings.blackShirtKeyline
+              ? 5
+              : 4,
+          whiteInkPercent: isCurrent && whiteResult ? whiteResult.metrics.totalInkPercent : null,
+          blackInkPercent: isCurrent && blackResult ? blackResult.metrics.totalInkPercent : null,
+        };
+      }),
+    [designs, widthByDesign, aspectByDesign, settingsByDesign, activeDesign?.id, whiteResult, blackResult]
+  );
+
+  const workspaceTabs: Array<{
+    id: WorkspaceTab;
+    label: string;
+    mobileLabel: string;
+    tip: string;
+  }> = [
+    {
+      id: 'studio',
+      label: 'Studio',
+      mobileLabel: 'Studio',
+      tip: 'Inspect and tune single-garment DTF transfer proofs',
+    },
+    {
+      id: 'mockup',
+      label: 'Apparel Mockups',
+      mobileLabel: 'Mockups',
+      tip: 'Preview artwork on realistic light and dark garments',
+    },
+    {
+      id: 'compare',
+      label: 'White vs Black',
+      mobileLabel: 'Compare',
+      tip: 'Compare white-shirt and black-shirt proofs side by side',
+    },
+    {
+      id: 'loupe',
+      label: 'Halftone Loupe',
+      mobileLabel: 'Loupe',
+      tip: 'Inspect halftone dot spacing and edges at macro zoom',
+    },
+    {
+      id: 'specs',
+      label: 'Print Specs',
+      mobileLabel: 'Specs',
+      tip: 'View 300 DPI print specs and batch export all files',
+    },
+  ];
+
+  const leftSidebarProps = {
+    designs,
+    activeDesignId: activeDesign?.id ?? '',
+    onSelectDesign: setActiveDesignId,
+    onUploadDesign: handleUploadDesign,
+    onDeleteDesign: handleDeleteDesign,
+    variation,
+    onChangeVariation: (nextVar: GarmentVariation) => {
+      setVariation(nextVar);
+      if (canvasBgPreset !== 'transparency') {
+        setCanvasBgPreset(nextVar === 'white' ? 'white' : 'black');
+      }
+    },
+    settings: activeSettings,
+    onChangeSettings: handleUpdateSettings,
+    widthInches: activeWidthInches,
+    heightInches: activeHeightInches,
+    exportWidthPx: activeExportWidthPx,
+    exportHeightPx: activeExportHeightPx,
+    onChangeWidthInches: (w: number) => {
+      if (!activeDesign) return;
+      setWidthByDesign((prev) => ({ ...prev, [activeDesign.id]: w }));
+    },
+    unit,
+    activeApparelLabel: activeApparel.label,
+    supportsGarmentSizing: activeApparel.supportsSizing,
+    chestOffsetInches: activeApparel.chestOffsetInches ?? 0,
+    garmentFit,
+    garmentSize,
+    onChangeGarmentFit: handleChangeGarmentFit,
+    onChangeGarmentSize: handleChangeGarmentSize,
+    activePrepTool: prepInteractive.activeTool,
+    onOpenPrepTool: handleOpenPrepTool,
+    canvasBgPreset,
+    canvasBgCustomHex,
+    onChangeCanvasBg: handleChangeCanvasBg,
+    onOpenShirtColors: () => {
+      setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE);
+      setWorkspaceTab('mockup');
+      setMobileDrawer(null);
+    },
+    onFlattenToColor: handleFlattenToColor,
+    onToggleHardAlpha: (enabled: boolean) => {
+      handleUpdateSettings({ hardAlphaDTF: enabled });
+      showToast(
+        enabled
+          ? 'Semi-transparent edge pixels removed (hard 1-bit DTF alpha)'
+          : 'Soft anti-aliased edge alpha enabled'
+      );
+    },
+    canUndo: activeHistory.past.length > 0,
+    canRedo: activeHistory.future.length > 0,
+    onUndo: handleUndoPrep,
+    onRedo: handleRedoPrep,
+    onDownloadVectorSvg: handleDownloadVectorSvg,
+  };
+
+  const rightInspectorProps = {
+    variation,
+    settings: activeSettings,
+    onChangeSettings: handleUpdateSettings,
+    onResetSettings: handleResetSettings,
+    layers: activeResult?.layers ?? [],
+    soloLayerId,
+    onToggleLayerVisible: handleToggleLayerVisible,
+    onChangeLayerOpacity: handleChangeLayerOpacity,
+    onToggleSoloLayer: handleToggleSoloLayer,
+    onResetLayers: handleResetLayers,
+    onDownloadSingleLayer: handleDownloadSingleLayer,
+    metrics: activeResult?.metrics ?? null,
+    exportingLabel: exportingLabel || (!activeDesign ? 'No artwork loaded' : null),
+    onExportPng: () => handleExportVariationPng(variation),
+    onExportPsd: () => handleExportVariationPsd(variation),
+    onExportBothShirtsZip: () => {
+      if (activeDesign) handleExportDesignBundle(activeDesign.id);
+    },
+  };
+
+  return (
+    <div className="h-[100dvh] w-full flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden transition-colors duration-150">
+      {/* Responsive Top Navigation Bar */}
+      <header className="h-11 sm:h-12 lg:h-14 px-2.5 sm:px-5 xl:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex items-center justify-between gap-2 sm:gap-4 xl:gap-8 shrink-0">
+        {/* Zone 1: Left Drawer Toggle (< lg) + Single-line Brand Wordmark */}
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
+          {workspaceTab !== 'specs' && (
+            <button
+              type="button"
+              aria-label="Open artwork and print size panel"
+              data-tooltip="Open artwork files, shirt variation, and print size controls"
+              onClick={() => setMobileDrawer((d) => (d === 'left' ? null : 'left'))}
+              className={`lg:hidden h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${
+                mobileDrawer === 'left'
+                  ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                  : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <PanelLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">Artwork</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setWorkspaceTab('studio')}
+            data-tooltip="Return to the main DTF Studio canvas"
+            className="font-display text-sm sm:text-[15px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            EZ DTF Studio
+          </button>
+        </div>
+
+        {/* Zone 2: Desktop Single-Line Navigation Links (lg+) */}
+        <nav className="hidden lg:flex items-center gap-5 xl:gap-7 text-xs font-medium">
+          {workspaceTabs.map((tab) => {
+            const active = workspaceTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setWorkspaceTab(tab.id)}
+                data-tooltip={tab.tip}
+                className={`h-14 inline-flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'border-[#3B82F6] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: Inspector Drawer Toggle (< xl) + Primary Export Action + Settings Cogwheel */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {workspaceTab !== 'specs' && (
+            <button
+              type="button"
+              aria-label="Open halftone, layers, and export inspector"
+              data-tooltip="Open halftone settings, layer stack, and 300 DPI export dock"
+              onClick={() => setMobileDrawer((d) => (d === 'right' ? null : 'right'))}
+              className={`xl:hidden h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${
+                mobileDrawer === 'right'
+                  ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                  : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span className="hidden sm:inline">Inspector</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={Boolean(exportingLabel) || designs.length === 0}
+            onClick={handleExportAllBundle}
+            data-tooltip="Download a ZIP with 300 DPI PNGs and PSDs for every design"
+            className="h-8 sm:h-9 px-2.5 sm:px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileArchive className="w-3.5 h-3.5 shrink-0" />
+            <span className="sm:hidden">{exportingLabel ? 'Exporting...' : 'Export'}</span>
+            <span className="hidden sm:inline">
+              {exportingLabel ? 'Exporting 300 DPI...' : 'Export All 300 DPI'}
+            </span>
+          </button>
+
+          <SettingsMenu
+            theme={theme}
+            onChangeTheme={setTheme}
+            unit={unit}
+            onChangeUnit={setUnit}
+            onNotify={showToast}
+          />
+        </div>
+      </header>
+
+      {/* Mobile & Portrait Tablet Tab Bar (< lg) — all 5 views visible at once */}
+      <nav
+        aria-label="Workspace views"
+        className="lg:hidden border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] px-1 sm:px-4 shrink-0"
+      >
+        <div className="grid grid-cols-5 sm:flex sm:items-center sm:gap-1">
+          {workspaceTabs.map((tab) => {
+            const active = workspaceTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setWorkspaceTab(tab.id)}
+                data-tooltip={tab.tip}
+                className={`h-9 px-1 sm:px-3 inline-flex items-center justify-center border-b-2 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'border-[#3B82F6] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <span className="sm:hidden">{tab.mobileLabel}</span>
+                <span className="hidden sm:inline">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Main Workspace Area */}
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        {workspaceTab === 'specs' ? (
+          <PrintSpecsView
+            summaries={specSummaries}
+            unit={unit}
+            exportingLabel={exportingLabel}
+            onExportDesignFile={handleExportDesignFileFromSpecs}
+            onExportDesignBundle={handleExportDesignBundle}
+            onExportAllBundle={handleExportAllBundle}
+          />
+        ) : (
+          <>
+            {/* Docked Left Sidebar on lg+ */}
+            <div className="hidden lg:flex h-full shrink-0">
+              <LeftSidebar {...leftSidebarProps} />
+            </div>
+
+            {workspaceTab === 'mockup' ? (
+              <MockupPreviewStage
+                designName={activeDesign?.name ?? 'Blank Garment'}
+                fileSlug={activeDesign?.fileSlug ?? 'blank_garment'}
+                whiteResult={whiteResult}
+                blackResult={blackResult}
+                settings={activeSettings}
+                widthInches={activeWidthInches}
+                heightInches={activeHeightInches}
+                onChangeWidthInches={(w) => {
+                  if (!activeDesign) return;
+                  setWidthByDesign((prev) => ({ ...prev, [activeDesign.id]: w }));
+                }}
+                unit={unit}
+                apparelId={apparelId}
+                onChangeApparelId={setApparelId}
+                garmentFit={garmentFit}
+                garmentSize={garmentSize}
+                onChangeGarmentFit={handleChangeGarmentFit}
+                onChangeGarmentSize={handleChangeGarmentSize}
+                onNotify={showToast}
+              />
+            ) : (
+              <CanvasStage
+                workspaceTab={workspaceTab}
+                designName={activeDesign?.name ?? 'No Artwork Selected'}
+                designKind={activeDesign?.kind ?? 'shaded-illustration'}
+                variation={variation}
+                surfaceMode={surfaceMode}
+                onChangeSurfaceMode={setSurfaceMode}
+                settings={activeSettings}
+                activeResult={activeResult}
+                whiteResult={whiteResult}
+                blackResult={blackResult}
+                unit={unit}
+                isRendering={isRendering}
+                onExportVariationPng={handleExportVariationPng}
+                onExportVariationPsd={handleExportVariationPsd}
+                exportingLabel={exportingLabel}
+                canvasBgPreset={canvasBgPreset}
+                canvasBgCustomHex={canvasBgCustomHex}
+                prepBaseCanvas={prepBaseCanvas}
+                prepInteractive={prepInteractive}
+                onPatchPrepInteractive={handlePatchPrepInteractive}
+                onPickCanvasColor={setLastPickedColor}
+              />
+            )}
+
+            {/* Floating Prep Tool Popover positioned beside Left Side Panel */}
+            {prepInteractive.activeTool && activeDesign && (
+              <PrepToolPopover
+                tool={prepInteractive.activeTool}
+                baseCanvas={prepBaseCanvas}
+                rawSourceCanvas={rawSourceCanvas}
+                interactive={prepInteractive}
+                onPatchInteractive={handlePatchPrepInteractive}
+                onSwitchTool={(nextTool) =>
+                  setPrepInteractive({
+                    ...INITIAL_PREP_INTERACTIVE_STATE,
+                    activeTool: nextTool,
+                  })
+                }
+                onClose={() => setPrepInteractive(INITIAL_PREP_INTERACTIVE_STATE)}
+                onCommitCanvas={handleCommitPrepCanvas}
+                canUndo={activeHistory.past.length > 0}
+                canRedo={activeHistory.future.length > 0}
+                onUndo={handleUndoPrep}
+                onRedo={handleRedoPrep}
+                onNotify={showToast}
+                lastPickedColor={lastPickedColor}
+              />
+            )}
+
+            {/* Docked Right Inspector on xl+ */}
+            <div className="hidden xl:flex h-full shrink-0">
+              <RightInspector {...rightInspectorProps} />
+            </div>
+
+            {/* Responsive Slide-Over Drawers for Mobile & Tablet */}
+            {mobileDrawer === 'left' && (
+              <div
+                className="lg:hidden fixed inset-0 z-40 flex bg-black/55 backdrop-blur-[1px]"
+                onMouseDown={(e) => {
+                  if (e.target === e.currentTarget) setMobileDrawer(null);
+                }}
+              >
+                <div className="h-full shadow-2xl">
+                  <LeftSidebar
+                    {...leftSidebarProps}
+                    onCloseDrawer={() => setMobileDrawer(null)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {mobileDrawer === 'right' && (
+              <div
+                className="xl:hidden fixed inset-0 z-40 flex justify-end bg-black/55 backdrop-blur-[1px]"
+                onMouseDown={(e) => {
+                  if (e.target === e.currentTarget) setMobileDrawer(null);
+                }}
+              >
+                <div className="h-full shadow-2xl">
+                  <RightInspector
+                    {...rightInspectorProps}
+                    onCloseDrawer={() => setMobileDrawer(null)}
+                  />
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Non-blocking Export Confirmation Toast */}
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed bottom-4 left-3 right-3 sm:left-5 sm:right-auto sm:bottom-5 z-50 px-4 py-2.5 rounded-lg bg-[var(--bg-toast)] border border-[#3B82F6]/60 text-xs text-[var(--text-primary)] shadow-lg"
+        >
+          {toastMessage}
+        </div>
+      )}
+
+      {/* Global 2-second button hover descriptions */}
+      <ButtonHoverTooltip />
+    </div>
+  );
+}
