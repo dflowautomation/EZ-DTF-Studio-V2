@@ -1,6 +1,6 @@
 # EZ DTF Studio
 
-Direct-to-Film (DTF) garment transfer preparation and proofing studio. Separate artwork into transparent ink layers, apply soft-hand dark-area halftone ventilation, clean and edit graphics with local or Gemini AI prep tools, preview transfers on realistic apparel mockups, and export exact 300 DPI production files.
+Direct-to-Film (DTF) garment transfer preparation and proofing studio. Separate artwork into transparent ink layers, apply soft-hand dark-area halftone ventilation, clean and edit graphics with local or AI prep tools (OpenRouter or Gemini), preview transfers on realistic apparel mockups, and export exact 300 DPI production files.
 
 ---
 
@@ -13,7 +13,7 @@ Direct-to-Film (DTF) garment transfer preparation and proofing studio. Separate 
   - Studio inspection modes (**Garment**, **Transparency**, **Underbase Map**, **Original**), floating **4× Loupe**, **3× / 5× / 8× Macro Halftone Loupe**, and **White vs Black** side-by-side comparison.
 
 - **Artwork Prep Tools (18 Tools)**
-  - **AI-powered tools** (server-side Gemini): **AI Upscale** (`photo`, `graphic`, `transparent`, `wonder3`), **AI Image Edit** (full artwork or masked region with up to 4 reference images at `1K` / `2K` / `4K`), **AI Vector** (layered `.svg` output), and **AI Background Remove**.
+  - **AI-powered tools** (server-side OpenRouter preferred or Gemini fallback): **AI Upscale** (`photo`, `graphic`, `transparent`, `wonder3`), **AI Image Edit** (full artwork or masked region with up to 4 reference images at `1K` / `2K` / `4K`), **AI Vector** (layered `.svg` output), and **AI Background Remove**.
   - **Local pixel tools**: **Background Remove** (by color, auto edge flood-fill, outer choke), **Eraser** (`design`, `halftones`, `border`), **Crop & Margin**, **Brighten**, **Saturation / Contrast / B&W**, **Recolor** (`anything`, `pixels`, `layer-behind`, `click`), **Levels** (luminance histogram, Auto Levels, live Before/After RGB readout), **Stray Pixel Finder** (island detection with toggle/brush/box/circle/lasso selection), **Defringe**, **Cleanup Edges**, **Smooth Edge**, **17 Visual Effects**, **Add Mark** (`©`, `®`, `™`, `℠`, `℗`), **Move Element**, **Undo / Redo**, and **Flatten to Color**.
 
 - **Apparel Mockups**
@@ -31,7 +31,7 @@ Direct-to-Film (DTF) garment transfer preparation and proofing studio. Separate 
 ## Tech Stack
 
 - **Frontend:** React 19, TypeScript (`strict`), Vite 8, Tailwind CSS v4, Lucide React
-- **Backend:** Express 4, `@google/genai`, `dotenv`, `tsx`
+- **Backend:** Express 4, OpenRouter Chat Completions API / `@google/genai`, `dotenv`, `tsx`
 - **Export / Imaging:** HTML5 Canvas 2D, `ag-psd`, `jszip`
 
 ---
@@ -39,7 +39,7 @@ Direct-to-Film (DTF) garment transfer preparation and proofing studio. Separate 
 ## Prerequisites
 
 - **Node.js `>= 22.18.0`** (uses native TypeScript stripping for production `npm start`) and **npm**
-- **Optional `GEMINI_API_KEY`**: required only for the 4 `/api/ai/*` endpoints. All local DTF separation, halftone screening, pixel prep tools, apparel mockups, and 300 DPI PNG/PSD/ZIP exports run offline in the browser without an API key.
+- **Optional `OPENROUTER_API_KEY` or `GEMINI_API_KEY`**: required only for the 4 `/api/ai/*` endpoints (OpenRouter is preferred when `OPENROUTER_API_KEY` is configured; Gemini is used as a fallback). All local DTF separation, halftone screening, pixel prep tools, apparel mockups, and 300 DPI PNG/PSD/ZIP exports run offline in the browser without an API key.
 
 ---
 
@@ -57,7 +57,7 @@ Direct-to-Film (DTF) garment transfer preparation and proofing studio. Separate 
    cp .env.example .env
    ```
 
-   Set `GEMINI_API_KEY` inside `.env` if you plan to use AI Upscale, AI Image Edit, AI Vector, or AI Background Remove.
+   Set `OPENROUTER_API_KEY` (recommended) or `GEMINI_API_KEY` inside `.env` if you plan to use AI Upscale, AI Image Edit, AI Vector, or AI Background Remove.
 
 3. **Run in development** (Express API + Vite HMR middleware)
 
@@ -78,7 +78,13 @@ Direct-to-Film (DTF) garment transfer preparation and proofing studio. Separate 
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | — | Google Gemini API key used by server-side `/api/ai/*` endpoints. |
+| `AI_PROVIDER` | — | Optional explicit provider (`"openrouter"` or `"gemini"`). Auto-detects OpenRouter first, then Gemini when blank. |
+| `OPENROUTER_API_KEY` | — | Preferred API key for server-side `/api/ai/*` endpoints via OpenRouter (`https://openrouter.ai/keys`). |
+| `OPENROUTER_IMAGE_MODEL` | `google/gemini-2.5-flash-image` | OpenRouter multimodal image model (e.g., `google/gemini-2.5-flash-image` or `google/gemini-3.1-flash-image`). |
+| `OPENROUTER_VECTOR_MODEL` | `OPENROUTER_IMAGE_MODEL` | Optional OpenRouter model override specifically for `/api/ai/vector`. |
+| `OPENROUTER_SITE_URL` | `http://127.0.0.1:3000` | Optional `HTTP-Referer` header sent to OpenRouter for app attribution. |
+| `OPENROUTER_APP_NAME` | `EZ DTF Studio` | Optional `X-Title` header sent to OpenRouter for app attribution. |
+| `GEMINI_API_KEY` | — | Fallback Google Gemini API key used when `OPENROUTER_API_KEY` is unset (or `AI_PROVIDER="gemini"`). |
 | `PORT` | `3000` | HTTP server port (`1–65535`). |
 | `HOST` | `127.0.0.1` | Bind interface. Only set `0.0.0.0` behind authentication or a trusted reverse proxy. |
 | `DISABLE_HMR` | `false` | Set `"true"` to disable Vite HMR and file watching in automated environments. |
@@ -104,7 +110,7 @@ All AI routes enforce a **25 MB** JSON payload limit, a per-IP sliding-window ra
 
 | Method & Path | Purpose | Request / Notes |
 | --- | --- | --- |
-| `GET /api/ai/status` | Check AI key availability | Returns `{ configured: boolean }`. |
+| `GET /api/ai/status` | Check AI key availability | Returns `{ configured: boolean, provider: "openrouter" \| "gemini" \| null }`. |
 | `POST /api/ai/upscale` | Upscale / restore artwork | `{ imageDataUrl, mode: "photo" \| "graphic" \| "transparent" \| "wonder3", backgroundHex? }` |
 | `POST /api/ai/edit` | Full or masked AI image edit | `{ imageDataUrl, prompt (1–2000 chars), maskDataUrl?, referenceImages? (<= 4), resolution?, transparentBg? }` |
 | `POST /api/ai/vector` | Layered SVG vectorization | `{ imageDataUrl, vectorizerMode: "basic" \| "premium" }` |
@@ -117,7 +123,7 @@ Unknown `/api/*` paths return JSON `404` (`{ "error": "API endpoint not found." 
 ## Project Structure
 
 ```text
-├── server.ts                  # Express server, security middleware, Gemini AI endpoints, SPA serving
+├── server.ts                  # Express server, security middleware, OpenRouter/Gemini AI endpoints, SPA serving
 ├── index.html                 # App entry HTML & font links
 ├── package.json               # Scripts, Node engine requirement, and dependencies
 ├── tsconfig.json              # Strict TypeScript configuration

@@ -25,15 +25,84 @@ const AI_RATE_WINDOW_MS = 5 * 60 * 1000;
 const AI_RATE_MAX_REQUESTS = 20;
 const AI_MAX_CONCURRENT = 4;
 
+const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const DEFAULT_OPENROUTER_IMAGE_MODEL = 'google/gemini-2.5-flash-image';
+
+type AiProvider = 'openrouter' | 'gemini';
+
+class AiConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AiConfigError';
+  }
+}
+
+class UpstreamAiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'UpstreamAiError';
+    this.status = status;
+  }
+}
+
 let cachedAiKey: string | null = null;
 let cachedAiClient: GoogleGenAI | null = null;
 let activeAiRequests = 0;
 const aiRateLog = new Map<string, number[]>();
 
-function getConfiguredApiKey(): string | null {
+function getConfiguredOpenRouterKey(): string | null {
+  const key = process.env.OPENROUTER_API_KEY?.trim();
+  if (!key || key === 'MY_OPENROUTER_API_KEY') return null;
+  return key;
+}
+
+function getConfiguredGeminiKey(): string | null {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key || key === 'MY_GEMINI_API_KEY') return null;
   return key;
+}
+
+function resolveAiProvider(): { provider: AiProvider | null; error?: string } {
+  const explicit = process.env.AI_PROVIDER?.trim().toLowerCase() || '';
+  if (explicit === 'openrouter') {
+    return getConfiguredOpenRouterKey()
+      ? { provider: 'openrouter' }
+      : { provider: null, error: 'AI_PROVIDER is set to "openrouter", but OPENROUTER_API_KEY is not configured.' };
+  }
+  if (explicit === 'gemini') {
+    return getConfiguredGeminiKey()
+      ? { provider: 'gemini' }
+      : { provider: null, error: 'AI_PROVIDER is set to "gemini", but GEMINI_API_KEY is not configured.' };
+  }
+  if (explicit) {
+    return {
+      provider: null,
+      error: 'Invalid AI_PROVIDER setting. Use "openrouter", "gemini", or leave blank for auto-detect.',
+    };
+  }
+  if (getConfiguredOpenRouterKey()) return { provider: 'openrouter' };
+  if (getConfiguredGeminiKey()) return { provider: 'gemini' };
+  return {
+    provider: null,
+    error: 'No AI API key is configured. Set OPENROUTER_API_KEY or GEMINI_API_KEY in server environment.',
+  };
+}
+
+function requireAiProvider(): AiProvider {
+  const resolved = resolveAiProvider();
+  if (!resolved.provider) {
+    throw new AiConfigError(resolved.error || 'No AI API key is configured.');
+  }
+  return resolved.provider;
+}
+
+function getOpenRouterImageModel(): string {
+  return process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_OPENROUTER_IMAGE_MODEL;
+}
+
+function getOpenRouterVectorModel(): string {
+  return process.env.OPENROUTER_VECTOR_MODEL?.trim() || getOpenRouterImageModel();
 }
 
 function parseDataUrl(dataUrl: unknown): { mimeType: string; data: string } | null {
@@ -48,10 +117,14 @@ function parseDataUrl(dataUrl: unknown): { mimeType: string; data: string } | nu
   return { mimeType, data };
 }
 
+function toDataUrl(img: { mimeType: string; data: string }): string {
+  return `data:${img.mimeType};base64,${img.data}`;
+}
+
 function createImageBetaClient(): GoogleGenAI {
-  const apiKey = getConfiguredApiKey();
+  const apiKey = getConfiguredGeminiKey();
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in server secrets.');
+    throw new AiConfigError('GEMINI_API_KEY is not configured in server secrets.');
   }
   if (cachedAiClient && cachedAiKey === apiKey) {
     return cachedAiClient;
@@ -140,7 +213,213 @@ function extractImageAndSvgParts(response: {
   return { imageDataUrl, svgCode, noteText, blockDetail };
 }
 
+type OpenRouterContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+type OpenRouterImageEntry =
+  | string
+  | {
+      type?: string;
+      url?: string;
+      b64_json?: string;
+      image_url?: string | { url?: string };
+    };
+
+type OpenRouterResponseContentItem = {
+  type?: string;
+  text?: string;
+  image_url?: string | { url?: string };
+};
+
+interface OpenRouterChatResponse {
+  error?: { message?: string; code?: number | string };
+  choices?: Array<{
+    finish_reason?: string | null;
+    native_finish_reason?: string | null;
+    message?: {
+      content?: string | OpenRouterResponseContentItem[] | null;
+      images?: OpenRouterImageEntry[];
+    };
+  }>;
+}
+
+const OPENROUTER_BLOCKED_REASONS = new Set([
+  'SAFETY',
+  'PROHIBITED_CONTENT',
+  'RECITATION',
+  'IMAGE_SAFETY',
+  'BLOCKLIST',
+]);
+
+function extractOpenRouterParts(payload: OpenRouterChatResponse): {
+  imageDataUrl: string | null;
+  svgCode: string | null;
+  noteText: string | null;
+  blockDetail: string | null;
+} {
+  let imageDataUrl: string | null = null;
+  let svgCode: string | null = null;
+  let noteText: string | null = null;
+
+  const acceptDataUrl = (rawUrl: string) => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return;
+    const rasterMatch = trimmed.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)$/);
+    if (rasterMatch) {
+      const mime = rasterMatch[1];
+      const cleanedB64 = rasterMatch[2].replace(/\s+/g, '');
+      if (ALLOWED_IMAGE_MIMES.has(mime) && cleanedB64.length > 0 && !imageDataUrl) {
+        imageDataUrl = `data:${mime};base64,${cleanedB64}`;
+      }
+      return;
+    }
+    const svgMatch = trimmed.match(/^data:image\/svg\+xml;base64,([A-Za-z0-9+/=\s]+)$/);
+    if (svgMatch) {
+      const decoded = Buffer.from(svgMatch[1].replace(/\s+/g, ''), 'base64').toString('utf-8');
+      const sanitized = sanitizeSvg(decoded);
+      if (sanitized && !svgCode) svgCode = sanitized;
+      return;
+    }
+    if (!trimmed.startsWith('data:')) {
+      console.warn('[OpenRouter] Ignoring non-data image URL returned by model.');
+    }
+  };
+
+  const choice = payload.choices?.[0];
+  const images = choice?.message?.images ?? [];
+  for (const entry of images) {
+    if (typeof entry === 'string') {
+      acceptDataUrl(entry);
+    } else if (entry && typeof entry === 'object') {
+      if (typeof entry.image_url === 'string') {
+        acceptDataUrl(entry.image_url);
+      } else if (entry.image_url && typeof entry.image_url.url === 'string') {
+        acceptDataUrl(entry.image_url.url);
+      } else if (typeof entry.url === 'string') {
+        acceptDataUrl(entry.url);
+      } else if (typeof entry.b64_json === 'string' && !imageDataUrl) {
+        const cleaned = entry.b64_json.replace(/\s+/g, '');
+        if (cleaned) imageDataUrl = `data:image/png;base64,${cleaned}`;
+      }
+    }
+  }
+
+  const content = choice?.message?.content;
+  if (typeof content === 'string') {
+    const sanitized = sanitizeSvg(content);
+    if (sanitized && !svgCode) svgCode = sanitized;
+    if (!imageDataUrl) {
+      const inlineMatch = content.match(/data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+/);
+      if (inlineMatch) acceptDataUrl(inlineMatch[0]);
+    }
+    if (content.trim() && !noteText) {
+      noteText = content.trim();
+    }
+  } else if (Array.isArray(content)) {
+    for (const part of content) {
+      if (!part || typeof part !== 'object') continue;
+      if (typeof part.image_url === 'string') {
+        acceptDataUrl(part.image_url);
+      } else if (part.image_url && typeof part.image_url.url === 'string') {
+        acceptDataUrl(part.image_url.url);
+      } else if (typeof part.text === 'string') {
+        if (!svgCode) {
+          const sanitized = sanitizeSvg(part.text);
+          if (sanitized) svgCode = sanitized;
+        }
+        if (part.text.trim() && !noteText) {
+          noteText = part.text.trim();
+        }
+      }
+    }
+  }
+
+  let blockDetail: string | null = null;
+  const finishReason = choice?.finish_reason ?? undefined;
+  const nativeReason = choice?.native_finish_reason?.toUpperCase() ?? undefined;
+  if (finishReason === 'content_filter' || (nativeReason && OPENROUTER_BLOCKED_REASONS.has(nativeReason))) {
+    blockDetail = `Request was blocked by AI safety filters (${nativeReason || finishReason}).`;
+  } else if (finishReason && finishReason.toLowerCase() !== 'stop') {
+    blockDetail = `AI generation stopped early (${finishReason}).`;
+  }
+
+  return { imageDataUrl, svgCode, noteText, blockDetail };
+}
+
+async function callOpenRouterChat(params: {
+  model: string;
+  contentParts: OpenRouterContentPart[];
+  modalities?: Array<'image' | 'text'>;
+  imageSize?: '1K' | '2K' | '4K';
+  signal: AbortSignal;
+}) {
+  const apiKey = getConfiguredOpenRouterKey();
+  if (!apiKey) {
+    throw new AiConfigError('OPENROUTER_API_KEY is not configured in server secrets.');
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+    'X-Title': process.env.OPENROUTER_APP_NAME?.trim() || 'EZ DTF Studio',
+  };
+  const siteUrl = process.env.OPENROUTER_SITE_URL?.trim();
+  if (siteUrl) {
+    headers['HTTP-Referer'] = siteUrl;
+  }
+
+  const body: Record<string, unknown> = {
+    model: params.model,
+    messages: [
+      {
+        role: 'user',
+        content: params.contentParts,
+      },
+    ],
+  };
+  if (params.modalities) {
+    body.modalities = params.modalities;
+  }
+  if (params.imageSize) {
+    body.image_config = { image_size: params.imageSize };
+  }
+
+  const combinedSignal = AbortSignal.any([params.signal, AbortSignal.timeout(300_000)]);
+  const resp = await fetch(OPENROUTER_CHAT_URL, {
+    method: 'POST',
+    headers,
+    signal: combinedSignal,
+    body: JSON.stringify(body),
+  });
+
+  if (!resp.ok) {
+    let upstreamMessage = `OpenRouter returned HTTP ${resp.status}`;
+    try {
+      const errText = await resp.text();
+      if (errText) {
+        const parsed = JSON.parse(errText) as { error?: { message?: string } };
+        if (parsed?.error?.message) {
+          upstreamMessage = parsed.error.message;
+        }
+      }
+    } catch {
+      // Ignore parse failures on non-JSON error responses
+    }
+    throw new UpstreamAiError(resp.status, upstreamMessage);
+  }
+
+  const json = (await resp.json()) as OpenRouterChatResponse;
+  if (json.error) {
+    const code = typeof json.error.code === 'number' ? json.error.code : 502;
+    throw new UpstreamAiError(code, json.error.message || 'OpenRouter API error.');
+  }
+
+  return extractOpenRouterParts(json);
+}
+
 function getUpstreamErrorStatus(err: unknown): number | null {
+  if (err instanceof UpstreamAiError) return err.status;
   if (!err || typeof err !== 'object') return null;
   const candidate = err as { status?: unknown; statusCode?: unknown; code?: unknown };
   for (const val of [candidate.status, candidate.statusCode, candidate.code]) {
@@ -153,14 +432,24 @@ function sendAiError(res: Response, err: unknown, fallback: string) {
   if (res.headersSent || res.writableEnded) return;
   console.error('[AI Route Error]', err);
 
+  if (err instanceof AiConfigError) {
+    res.status(503).json({ error: err.message });
+    return;
+  }
+
   const msg = err instanceof Error ? err.message : '';
-  if (msg.includes('GEMINI_API_KEY')) {
-    res.status(503).json({ error: 'GEMINI_API_KEY is not configured in server secrets.' });
+  if (msg.includes('GEMINI_API_KEY') || msg.includes('OPENROUTER_API_KEY')) {
+    res.status(503).json({ error: 'AI API key is not configured in server secrets.' });
     return;
   }
 
   if (err instanceof Error && err.name === 'AbortError') {
     res.status(499).json({ error: 'Request was cancelled.' });
+    return;
+  }
+
+  if (err instanceof Error && err.name === 'TimeoutError') {
+    res.status(504).json({ error: 'AI service timed out. Please retry.' });
     return;
   }
 
@@ -171,6 +460,10 @@ function sendAiError(res: Response, err: unknown, fallback: string) {
   }
   if (upstreamStatus === 401 || upstreamStatus === 403) {
     res.status(502).json({ error: 'AI service authentication failed. Check server API key configuration.' });
+    return;
+  }
+  if (upstreamStatus === 402) {
+    res.status(402).json({ error: 'AI service account has insufficient credits or quota.' });
     return;
   }
   if (upstreamStatus === 429) {
@@ -263,7 +556,11 @@ async function startServer() {
 
   // Lightweight capability check (never exposes credentials)
   app.get('/api/ai/status', (_req: Request, res: Response) => {
-    res.json({ configured: Boolean(getConfiguredApiKey()) });
+    const resolved = resolveAiProvider();
+    res.json({
+      configured: resolved.provider !== null,
+      provider: resolved.provider,
+    });
   });
 
   // 1. AI Upscale
@@ -287,6 +584,37 @@ async function startServer() {
         typeof req.body?.backgroundHex === 'string' && HEX_COLOR_RE.test(req.body.backgroundHex)
           ? req.body.backgroundHex
           : '#ffffff';
+
+      const provider = requireAiProvider();
+      if (provider === 'openrouter') {
+        const imageSize: '2K' | '4K' = mode === 'transparent' ? '2K' : '4K';
+        const promptByMode: Record<string, string> = {
+          photo:
+            'Upscale and enhance this photographic DTF print artwork to crisp 4K print-ready resolution while faithfully preserving fine details, textures, colors, and clean edges.',
+          graphic:
+            'Upscale and sharpen this vector/graphic DTF print design to crisp 4K print-ready clarity with smooth edges, accurate flat colors, and sharp typography.',
+          transparent:
+            'Upscale and sharpen this DTF print artwork to crisp ultra-high-resolution detail. Preserve exact shapes, typography, and colors cleanly on a fully transparent background with crisp edges and zero halo artifacts.',
+          wonder3: `Restore, sharpen, and upscale this apparel print graphic to crisp 4K print-ready clarity. Enhance fine textures, clean jagged lines and compression artifacts while faithfully preserving exact lettering, layout, and colors on a solid ${backgroundHex} background.`,
+        };
+        const { imageDataUrl, blockDetail } = await callOpenRouterChat({
+          model: getOpenRouterImageModel(),
+          contentParts: [
+            { type: 'image_url', image_url: { url: toDataUrl(parsed) } },
+            { type: 'text', text: promptByMode[mode] },
+          ],
+          modalities: ['image', 'text'],
+          imageSize,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || res.writableEnded) return;
+        if (!imageDataUrl) {
+          res.status(502).json({ error: blockDetail || 'AI Upscale did not return an image. Please retry.' });
+          return;
+        }
+        res.json({ imageDataUrl });
+        return;
+      }
 
       const ai = createImageBetaClient();
 
@@ -438,6 +766,42 @@ async function startServer() {
         }
       }
 
+      const provider = requireAiProvider();
+      if (provider === 'openrouter') {
+        const contentParts: OpenRouterContentPart[] = [
+          { type: 'image_url', image_url: { url: toDataUrl(baseImg) } },
+        ];
+        if (maskImg) {
+          contentParts.push({ type: 'image_url', image_url: { url: toDataUrl(maskImg) } });
+        }
+        for (const ref of refList) {
+          contentParts.push({ type: 'image_url', image_url: { url: toDataUrl(ref) } });
+        }
+
+        const bgInstruction = transparentBg
+          ? ' Output the final artwork on a 100% transparent background with crisp DTF print-ready edges and zero halo.'
+          : '';
+        const editPrompt = maskImg
+          ? `Image 1 is the base DTF print artwork and Image 2 is the black-and-white edit mask (white = area to edit, black = preserve unchanged)${refList.length > 0 ? '; subsequent images are style/element references' : ''}. Edit ONLY the masked white region according to these instructions while keeping all unmasked areas completely unchanged:${bgInstruction} ${rawPrompt}`
+          : `Edit this DTF apparel graphic according to these instructions while keeping clean, print-ready artwork edges${refList.length > 0 ? ' (incorporating the attached reference images as guided)' : ''}:${bgInstruction} ${rawPrompt}`;
+        contentParts.push({ type: 'text', text: editPrompt });
+
+        const { imageDataUrl, blockDetail } = await callOpenRouterChat({
+          model: getOpenRouterImageModel(),
+          contentParts,
+          modalities: ['image', 'text'],
+          imageSize: resolution,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || res.writableEnded) return;
+        if (!imageDataUrl) {
+          res.status(502).json({ error: blockDetail || 'AI Image Edit did not return an edited image.' });
+          return;
+        }
+        res.json({ imageDataUrl });
+        return;
+      }
+
       const parts: Part[] = [];
       if (maskImg) {
         parts.push({
@@ -507,6 +871,33 @@ async function startServer() {
         return;
       }
       const vectorizerMode = rawVectorMode as 'basic' | 'premium';
+
+      const provider = requireAiProvider();
+      if (provider === 'openrouter') {
+        const customVectorModel = process.env.OPENROUTER_VECTOR_MODEL?.trim();
+        const model = customVectorModel || getOpenRouterVectorModel();
+        const vectorPrompt =
+          vectorizerMode === 'premium'
+            ? 'Convert this apparel artwork into a clean, razor-sharp, layered vector graphic. Output a complete, self-contained `<svg xmlns="http://www.w3.org/2000/svg" ...>...</svg>` with crisp color shapes, smooth Bezier paths, and accurate typography ready for DTF printing (no scripts or external links).'
+            : 'Vectorize this artwork into a clean layered graphic preserving smooth gradients, crisp edges, and exact shapes. Return a self-contained `<svg xmlns="http://www.w3.org/2000/svg" ...>...</svg>` (no scripts or external links).';
+        const { imageDataUrl, svgCode, blockDetail } = await callOpenRouterChat({
+          model,
+          contentParts: [
+            { type: 'image_url', image_url: { url: toDataUrl(baseImg) } },
+            { type: 'text', text: vectorPrompt },
+          ],
+          modalities: customVectorModel ? undefined : ['image', 'text'],
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || res.writableEnded) return;
+        if (!svgCode && !imageDataUrl) {
+          res.status(502).json({ error: blockDetail || 'AI Vectorizer did not return vector output.' });
+          return;
+        }
+        res.json({ svgCode, imageDataUrl });
+        return;
+      }
+
       const ai = createImageBetaClient();
 
       const response = await ai.models.generateContent({
@@ -562,6 +953,30 @@ async function startServer() {
       const baseImg = parseDataUrl(req.body?.imageDataUrl);
       if (!baseImg) {
         res.status(400).json({ error: 'Valid base64 artwork image is required.' });
+        return;
+      }
+
+      const provider = requireAiProvider();
+      if (provider === 'openrouter') {
+        const { imageDataUrl, blockDetail } = await callOpenRouterChat({
+          model: getOpenRouterImageModel(),
+          contentParts: [
+            { type: 'image_url', image_url: { url: toDataUrl(baseImg) } },
+            {
+              type: 'text',
+              text: 'Remove the background completely and isolate the foreground graphic design on a 100% transparent background. Keep every edge, letter, and fine detail razor sharp for DTF garment transfer printing with zero white or colored fringe halo.',
+            },
+          ],
+          modalities: ['image', 'text'],
+          imageSize: '2K',
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || res.writableEnded) return;
+        if (!imageDataUrl) {
+          res.status(502).json({ error: blockDetail || 'AI Background Remove did not return a transparent image.' });
+          return;
+        }
+        res.json({ imageDataUrl });
         return;
       }
 

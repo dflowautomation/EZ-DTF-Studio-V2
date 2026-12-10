@@ -670,7 +670,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     aiAbortRef.current = controller;
     const targetDesignId = activeDesignId;
     setAiError(null);
-    setAiBusyLabel('Upscaling artwork with Gemini AI...');
+    setAiBusyLabel('Upscaling artwork with AI...');
     try {
       const bgHex =
         upscaleBg === 'white' ? '#FFFFFF' : upscaleBg === 'black' ? '#000000' : upscaleBgHex;
@@ -888,7 +888,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     aiAbortRef.current = controller;
     const targetDesignId = activeDesignId;
     setAiError(null);
-    setAiBusyLabel('Removing background with Gemini AI...');
+    setAiBusyLabel('Removing background with AI...');
     try {
       const imageDataUrl = canvasToPngDataUrl(workingCanvas, 1536);
       const resp = await fetch('/api/ai/remove-bg', {
@@ -1168,7 +1168,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               type="button"
               disabled={Boolean(aiBusyLabel) || !workingCanvas}
               onClick={handleRunAiUpscale}
-              data-tooltip="Run Gemini AI Upscale on the active artwork"
+              data-tooltip="Run AI Upscale on the active artwork"
               className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {aiBusyLabel ? (
@@ -1339,7 +1339,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               type="button"
               disabled={Boolean(aiBusyLabel) || !workingCanvas}
               onClick={handleRunAiEdit}
-              data-tooltip="Submit prompt and selection to Gemini AI Image Edit"
+              data-tooltip="Submit prompt and selection to AI Image Edit"
               className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {aiBusyLabel ? (
@@ -1505,7 +1505,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 disabled={Boolean(aiBusyLabel) || !workingCanvas}
-                data-tooltip="Use Gemini AI to cleanly isolate the subject on a transparent PNG"
+                data-tooltip="Use AI to cleanly isolate the subject on a transparent PNG"
                 onClick={handleRunAiRemoveBg}
                 className="w-full py-2.5 px-3 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
