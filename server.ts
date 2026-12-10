@@ -482,16 +482,16 @@ function sendAiError(res: Response, err: unknown, fallback: string) {
   res.status(500).json({ error: fallback });
 }
 
-function attachAbortController(req: Request, res: Response): AbortController {
+function attachAbortController(_req: Request, res: Response): AbortController {
   const controller = new AbortController();
   const onClose = () => {
-    if (!res.writableEnded) {
+    if (!res.writableFinished) {
       controller.abort();
     }
   };
-  req.on('close', onClose);
+  res.once('close', onClose);
   res.once('finish', () => {
-    req.off('close', onClose);
+    res.off('close', onClose);
   });
   return controller;
 }
