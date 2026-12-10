@@ -637,13 +637,13 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
         <div className="flex-1 flex flex-col sm:flex-row min-h-0 overflow-hidden">
           {/* Left: Maximized Interactive Apparel Canvas */}
           <div className="flex-1 bg-[var(--bg-canvas-well)] flex flex-col min-w-0 min-h-0 relative">
-            <div className="flex-1 flex items-center justify-center p-2.5 sm:p-4 lg:p-6 overflow-hidden">
+            <div className="flex-1 min-h-0 overflow-auto flex p-4 sm:p-8 lg:p-10">
               <div
                 ref={stageWrapperRef}
                 onPointerDown={startMoveGesture}
                 onPointerMove={handleStagePointerMove}
                 onPointerLeave={() => setHoverPos(null)}
-                className={`relative inline-block select-none touch-none rounded-xl shadow-xl ${
+                className={`relative m-auto inline-block select-none touch-none rounded-xl shadow-xl ${
                   loupeActive
                     ? 'cursor-none'
                     : activeGestureKind === 'move'
@@ -653,10 +653,10 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
               >
                 <canvas
                   ref={canvasRef}
-                  className={`block w-auto max-w-full object-contain rounded-xl ${
+                  className={`block w-auto h-auto max-w-full object-contain rounded-xl ${
                     showMobileControls
-                      ? 'max-h-[40dvh] sm:max-h-[calc(100dvh-120px)] lg:max-h-[calc(100dvh-195px)]'
-                      : 'max-h-[calc(100dvh-118px)] sm:max-h-[calc(100dvh-120px)] lg:max-h-[calc(100dvh-195px)]'
+                      ? 'max-h-[44dvh] sm:max-h-[78dvh]'
+                      : 'max-h-[65dvh] sm:max-h-[78dvh]'
                   }`}
                 />
 

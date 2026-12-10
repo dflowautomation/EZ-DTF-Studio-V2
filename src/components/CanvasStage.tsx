@@ -710,7 +710,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         : 'garment';
 
     return (
-      <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 overflow-y-auto lg:overflow-hidden">
+      <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 min-h-0 overflow-hidden">
         <div className="min-h-12 py-2 px-3 sm:px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex flex-wrap items-center justify-between gap-2 sm:gap-4 shrink-0">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <span className="text-xs font-medium text-[var(--text-primary)] truncate">
@@ -761,8 +761,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           </div>
         </div>
 
-        <div className="p-3 sm:p-6 lg:flex-1 lg:overflow-auto">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 xl:h-full xl:min-h-[520px] max-w-[1400px] mx-auto">
+        <div className="flex-1 min-h-0 overflow-auto p-3 sm:p-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 max-w-[1400px] mx-auto">
             {(
               [
                 {
@@ -864,7 +864,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const reticleFraction = 100 / loupeZoom;
 
     return (
-      <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 overflow-y-auto lg:overflow-hidden">
+      <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 min-h-0 overflow-hidden">
         <div className="min-h-12 py-2 px-3 sm:px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
             <span className="text-xs font-medium text-[var(--text-primary)] whitespace-nowrap">
@@ -953,7 +953,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           </div>
         </div>
 
-        <div className="p-3 sm:p-6 lg:flex-1 lg:overflow-auto">
+        <div className="flex-1 min-h-0 overflow-auto p-3 sm:p-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 max-w-[1280px] mx-auto items-stretch">
             <div className="flex flex-col border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-card)] overflow-hidden">
               <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
@@ -1179,9 +1179,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       </div>
 
       {/* Main Inspection Viewport */}
-      <div className="flex-1 overflow-auto flex items-center justify-center p-3 sm:p-6 relative">
+      <div className="flex-1 min-h-0 overflow-auto flex p-3 sm:p-6 relative">
         <div
-          className={`relative rounded-xl border border-[var(--border-strong)] overflow-hidden transition-colors duration-200 flex items-center justify-center ${
+          className={`relative m-auto rounded-xl border border-[var(--border-strong)] overflow-hidden transition-colors duration-200 flex items-center justify-center ${
             zoom === 1
               ? 'w-full max-w-[760px] min-h-[260px] sm:min-h-[360px] lg:min-h-[460px] px-3 pt-12 pb-5 sm:px-9 sm:pt-11 sm:pb-9'
               : 'px-9 pt-11 pb-9'

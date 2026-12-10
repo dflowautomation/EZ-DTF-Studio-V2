@@ -495,7 +495,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     return (
       <div
         key={v}
-        className="flex flex-col border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-card)] overflow-hidden"
+        className="flex flex-col min-w-0 border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-card)] overflow-hidden"
       >
         {/* Card Header: Apparel Tone + Active Color + 10 Calibrated Cotton Swatches */}
         <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-[var(--border-subtle)] space-y-2.5">
@@ -515,7 +515,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div
               className="flex flex-wrap items-center gap-1.5"
               role="group"
@@ -552,7 +552,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
         </div>
 
         {/* Interactive Studio Garment Canvas */}
-        <div className="flex-1 bg-[var(--bg-canvas-well)] flex items-center justify-center p-3 sm:p-4 relative">
+        <div className="flex-1 min-h-[260px] sm:min-h-[320px] bg-[var(--bg-canvas-well)] flex items-center justify-center p-3 sm:p-4 relative">
           <button
             type="button"
             onClick={() => setMaximizedVariation(v)}
@@ -578,9 +578,9 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
           >
             <canvas
               ref={canvasRef}
-              className={`block w-auto max-w-full object-contain rounded-lg ${viewMode === 'both'
-                  ? 'max-h-[400px] sm:max-h-[300px] md:max-h-[440px] xl:max-h-[calc(100dvh-345px)]'
-                  : 'max-h-[440px] sm:max-h-[320px] md:max-h-[500px] xl:max-h-[calc(100dvh-325px)]'
+              className={`block w-auto h-auto max-w-full object-contain rounded-lg ${viewMode === 'both'
+                  ? 'max-h-[520px] xl:max-h-[580px]'
+                  : 'max-h-[640px] xl:max-h-[700px]'
                 }`}
             />
 
@@ -666,15 +666,15 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     flipTransferY;
 
   return (
-    <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 overflow-y-auto lg:overflow-hidden">
+    <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 min-h-0 overflow-hidden">
       {/* Row 1: Apparel Selection (All 8 visible in portrait & landscape) + View Mode */}
-      <div className="px-2.5 sm:px-5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-4 shrink-0">
+      <div className="px-2.5 sm:px-5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-2 lg:gap-3 shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 w-full lg:w-auto lg:min-w-0">
           <span className="text-xs font-medium text-[var(--text-muted)] whitespace-nowrap hidden md:inline">
             Apparel
           </span>
           <div
-            className="grid grid-cols-4 sm:flex sm:flex-wrap lg:flex-nowrap items-center gap-1 p-1 bg-[var(--bg-app)] rounded-md border border-[var(--border-subtle)] w-full lg:w-auto lg:overflow-x-auto no-scrollbar"
+            className="grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1 p-1 bg-[var(--bg-app)] rounded-md border border-[var(--border-subtle)] w-full lg:w-auto"
             role="tablist"
             aria-label="Apparel template selector"
           >
@@ -948,9 +948,9 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       </div>
 
       {/* Main Garment Mockup Proof Grid */}
-      <div className="p-2.5 sm:p-4 lg:flex-1 lg:overflow-auto lg:p-5">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 sm:p-4 lg:p-5 pb-6">
         <div
-          className={`mx-auto xl:h-full ${viewMode === 'both'
+          className={`mx-auto ${viewMode === 'both'
               ? 'grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4 lg:gap-5 max-w-[1320px]'
               : 'max-w-[680px]'
             }`}
