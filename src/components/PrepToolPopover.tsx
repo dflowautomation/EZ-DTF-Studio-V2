@@ -492,6 +492,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     }
 
     if (tool === 'defringe') {
+      if (defringeTol <= 0) {
+        onPatchInteractive({ previewCanvas: null });
+        return;
+      }
       const res = applyDefringe(workingCanvas, defringeTol);
       onPatchInteractive({ previewCanvas: res });
       return;
@@ -518,6 +522,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     }
 
     if (tool === 'smooth-edge') {
+      if (smoothStrength <= 0) {
+        onPatchInteractive({ previewCanvas: null });
+        return;
+      }
       const mask =
         interactive.selectionMode === 'entire'
           ? null
@@ -731,7 +739,6 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
         `AI Upscaled (${upscaleMode}) to ${upscaled.width}×${upscaled.height} px`,
         { targetDesignId }
       );
-      onClose();
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setAiError(err instanceof Error ? err.message : 'AI Upscale failed');
@@ -802,7 +809,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
         targetDesignId,
         forceFullColor: true,
       });
-      onClose();
+      onPatchInteractive({ selectionRegion: null, previewCanvas: null });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setAiError(err instanceof Error ? err.message : 'AI Image Edit failed');
@@ -937,7 +944,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       const cutout = await loadExactCanvas(json.imageDataUrl);
       if (controller.signal.aborted) return;
       onCommitCanvas(cutout, 'AI Background Removed (transparent PNG)', { targetDesignId });
-      onClose();
+      setBgSubMode('menu');
+      onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'none' });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setAiError(err instanceof Error ? err.message : 'AI Background Remove failed');
@@ -1628,7 +1636,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 <button
                   type="button"
                   data-tooltip="Cancel background removal preview"
-                  onClick={() => setBgSubMode('menu')}
+                  onClick={() => {
+                    setBgSubMode('menu');
+                    onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'none' });
+                  }}
                   className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
                 >
                   Cancel
@@ -1640,7 +1651,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   onClick={() => {
                     if (interactive.previewCanvas) {
                       onCommitCanvas(interactive.previewCanvas, 'Applied Background Remove');
-                      onClose();
+                      setBgSubMode('menu');
+                      onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'none' });
                     }
                   }}
                   className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
@@ -1778,7 +1790,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 onClick={() => {
                   if (interactive.eraserMode === 'halftones' && halftoneEnabled) {
                     onCommitNoHalftoneStrokes(interactive.eraserStrokes);
-                    onClose();
+                    onPatchInteractive({ eraserStrokes: [], previewCanvas: null });
                     return;
                   }
                   if (interactive.previewCanvas) {
@@ -1788,7 +1800,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                         ? 'Restored solid color in brushed halftone areas'
                         : 'Committed Eraser edits'
                     );
-                    onClose();
+                    onPatchInteractive({ eraserStrokes: [], previewCanvas: null });
                   }
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
@@ -1814,7 +1826,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     onCommitCanvas(cropped, `Auto-cropped to ${cropped.width}×${cropped.height} px`, {
                       clearNoHalftone: true,
                     });
-                    onClose();
+                    onPatchInteractive({ cropActive: false, previewCanvas: null });
                   }}
                   className="py-2.5 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
                 >
@@ -1890,7 +1902,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     onCommitCanvas(cropped, `Cropped to ${cropped.width}×${cropped.height} px`, {
                       clearNoHalftone: true,
                     });
-                    onClose();
+                    onPatchInteractive({ cropActive: false, previewCanvas: null });
                   }}
                   className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
                 >
@@ -1947,7 +1959,11 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Discard brightness changes"
-                onClick={onClose}
+                onClick={() => {
+                  setBrightenAmount(0);
+                  setBrightenPreview(false);
+                  onPatchInteractive({ previewCanvas: null, compareOriginal: false });
+                }}
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
               >
                 Cancel
@@ -1960,7 +1976,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   if (!workingCanvas) return;
                   const res = applyBrighten(workingCanvas, brightenAmount);
                   onCommitCanvas(res, `Brightened design (+${brightenAmount})`);
-                  onClose();
+                  setBrightenAmount(0);
+                  onPatchInteractive({ previewCanvas: null, compareOriginal: false });
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
               >
@@ -2142,7 +2159,12 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Cancel Saturation/Contrast changes"
-                onClick={onClose}
+                onClick={() => {
+                  setSaturationPct(100);
+                  setContrastVal(0);
+                  setBlackAndWhite(false);
+                  onPatchInteractive({ previewCanvas: null, compareOriginal: false });
+                }}
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
               >
                 Cancel
@@ -2160,7 +2182,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     blackAndWhite
                   );
                   onCommitCanvas(res, 'Applied Saturation / Contrast');
-                  onClose();
+                  setSaturationPct(100);
+                  setContrastVal(0);
+                  setBlackAndWhite(false);
+                  onPatchInteractive({ previewCanvas: null, compareOriginal: false });
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
               >
@@ -2312,7 +2337,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Cancel recolor changes"
-                onClick={onClose}
+                onClick={() => onPatchInteractive({ recolorStrokes: [], previewCanvas: null })}
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
               >
                 Cancel
@@ -2326,7 +2351,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     onCommitCanvas(interactive.previewCanvas, 'Applied Recolor edits', {
                       forceFullColor: true,
                     });
-                    onClose();
+                    onPatchInteractive({ recolorStrokes: [], previewCanvas: null });
                   }
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
@@ -2583,7 +2608,14 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Cancel Levels adjustments"
-                onClick={onClose}
+                onClick={() => {
+                  setInBlack(0);
+                  setInGamma(1);
+                  setInWhite(255);
+                  setOutBlack(0);
+                  setOutWhite(255);
+                  onPatchInteractive({ previewCanvas: null });
+                }}
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
               >
                 Cancel
@@ -2595,7 +2627,12 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 onClick={() => {
                   if (interactive.previewCanvas) {
                     onCommitCanvas(interactive.previewCanvas, 'Applied Levels adjustment');
-                    onClose();
+                    setInBlack(0);
+                    setInGamma(1);
+                    setInWhite(255);
+                    setOutBlack(0);
+                    setOutWhite(255);
+                    onPatchInteractive({ previewCanvas: null });
                   }
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
@@ -2734,7 +2771,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   cleaned,
                   `Removed ${interactive.strayRemoveIds.size} stray pixel islands`
                 );
-                onClose();
+                onPatchInteractive({ previewCanvas: null });
               }}
               className="w-full py-2.5 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
             >
@@ -2768,7 +2805,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Cancel Defringe preview"
-                onClick={onClose}
+                onClick={() => {
+                  setDefringeTol(0);
+                  onPatchInteractive({ previewCanvas: null });
+                }}
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
               >
                 Cancel
@@ -2780,7 +2820,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 onClick={() => {
                   if (interactive.previewCanvas) {
                     onCommitCanvas(interactive.previewCanvas, `Applied Defringe (${defringeTol}%)`);
-                    onClose();
+                    setDefringeTol(0);
+                    onPatchInteractive({ previewCanvas: null });
                   }
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
@@ -2894,7 +2935,14 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Cancel Cleanup Edges changes"
-                onClick={onClose}
+                onClick={() => {
+                  setCleanupPreview(false);
+                  onPatchInteractive({
+                    selectionRegion: null,
+                    previewCanvas: null,
+                    compareOriginal: false,
+                  });
+                }}
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
               >
                 Cancel
@@ -2921,7 +2969,12 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     mask
                   );
                   onCommitCanvas(res, 'Applied Cleanup Edges');
-                  onClose();
+                  setCleanupPreview(false);
+                  onPatchInteractive({
+                    selectionRegion: null,
+                    previewCanvas: null,
+                    compareOriginal: false,
+                  });
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
               >
@@ -2950,7 +3003,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 <input
                   type="range"
                   aria-label="Smoothing strength"
-                  min={1}
+                  min={0}
                   max={12}
                   value={smoothStrength}
                   onChange={(e) => setSmoothStrength(Number(e.target.value))}
@@ -2963,7 +3016,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Cancel Smooth Edge preview"
-                onClick={onClose}
+                onClick={() => {
+                  setSmoothStrength(0);
+                  onPatchInteractive({ selectionRegion: null, previewCanvas: null });
+                }}
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
               >
                 Cancel
@@ -2975,7 +3031,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 onClick={() => {
                   if (interactive.previewCanvas) {
                     onCommitCanvas(interactive.previewCanvas, `Smoothed edges (${smoothStrength}px)`);
-                    onClose();
+                    setSmoothStrength(0);
+                    onPatchInteractive({ selectionRegion: null, previewCanvas: null });
                   }
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
@@ -3078,7 +3135,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Cancel effect preview"
-                onClick={onClose}
+                onClick={() => {
+                  setSelectedEffect(null);
+                  onPatchInteractive({ previewCanvas: null });
+                }}
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
               >
                 Cancel
@@ -3095,7 +3155,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                       `Applied ${meta?.label ?? selectedEffect} effect`,
                       { forceFullColor: true }
                     );
-                    onClose();
+                    setSelectedEffect(null);
+                    onPatchInteractive({ previewCanvas: null });
                   }
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
@@ -3247,7 +3308,9 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Discard placed marks"
-                onClick={onClose}
+                onClick={() =>
+                  onPatchInteractive({ marks: [], selectedMarkId: null, previewCanvas: null })
+                }
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
               >
                 Cancel
@@ -3262,7 +3325,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                       interactive.previewCanvas,
                       `Added ${interactive.marks.length} mark${interactive.marks.length === 1 ? '' : 's'}`
                     );
-                    onClose();
+                    onPatchInteractive({ marks: [], selectedMarkId: null, previewCanvas: null });
                   }
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
@@ -3378,7 +3441,13 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Cancel Move Element"
-                onClick={onClose}
+                onClick={() =>
+                  onPatchInteractive({
+                    moveOffset: { dx: 0, dy: 0 },
+                    selectionRegion: null,
+                    previewCanvas: null,
+                  })
+                }
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
               >
                 Cancel
@@ -3390,7 +3459,11 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 onClick={() => {
                   if (interactive.previewCanvas) {
                     onCommitCanvas(interactive.previewCanvas, 'Moved selected element');
-                    onClose();
+                    onPatchInteractive({
+                      moveOffset: { dx: 0, dy: 0 },
+                      selectionRegion: null,
+                      previewCanvas: null,
+                    });
                   }
                 }}
                 className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
