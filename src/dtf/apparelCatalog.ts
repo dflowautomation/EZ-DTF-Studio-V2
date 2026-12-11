@@ -68,13 +68,13 @@ export const DARK_FABRIC_SWATCHES: FabricSwatch[] = [
   { id: 'pitch-black', label: 'Pitch Black', hex: '#191B1F', tintRgb: [25, 27, 31] },
   { id: 'vintage-charcoal', label: 'Vintage Charcoal', hex: '#34383F', tintRgb: [52, 56, 63] },
   { id: 'graphite-slate', label: 'Graphite Slate', hex: '#464C56', tintRgb: [70, 76, 86] },
-  { id: 'midnight-navy', label: 'Midnight Navy', hex: '#202B3F', tintRgb: [32, 43, 63] },
-  { id: 'storm-blue', label: 'Storm Blue', hex: '#2E3E52', tintRgb: [46, 62, 82] },
+  { id: 'purple', label: 'Purple', hex: '#6B21A8', tintRgb: [107, 33, 168] },
+  { id: 'luminous-blue', label: 'Luminous Blue', hex: '#1A6AE0', tintRgb: [26, 106, 224] },
   { id: 'forest-pine', label: 'Forest Pine', hex: '#22332B', tintRgb: [34, 51, 43] },
   { id: 'military-olive', label: 'Military Olive', hex: '#3A3F2F', tintRgb: [58, 63, 47] },
-  { id: 'oxblood-burgundy', label: 'Oxblood Burgundy', hex: '#46242A', tintRgb: [70, 36, 42] },
+  { id: 'fiery-red', label: 'Fiery Red', hex: '#D92626', tintRgb: [217, 38, 38] },
   { id: 'espresso-brown', label: 'Espresso Brown', hex: '#382B24', tintRgb: [56, 43, 36] },
-  { id: 'dark-plum', label: 'Dark Plum', hex: '#36283B', tintRgb: [54, 40, 59] },
+  { id: 'aqua-splash-blue', label: 'Aqua Splash Blue', hex: '#12A8C4', tintRgb: [18, 168, 196] },
 ];
 
 export interface PlacementMeta {
