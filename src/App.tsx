@@ -45,6 +45,7 @@ import {
   type GarmentVariation,
   type HalftoneSettings,
   type LayerOverride,
+  type ManualHalftoneRule,
   type MeasurementUnit,
   type PrepToolId,
   type SurfacePreviewMode,
@@ -63,6 +64,7 @@ interface DesignSnapshot {
   preserveExactCanvas?: boolean;
   vectorSvg?: string;
   noHalftoneStrokes?: EraserStroke[];
+  manualHalftoneRules?: ManualHalftoneRule[];
 }
 
 const PREVIEW_WORKING_WIDTH = 1120;
@@ -487,6 +489,44 @@ export default function App() {
     ]
   );
 
+  const liveManualHalftoneRules = useMemo<ManualHalftoneRule[] | undefined>(() => {
+    if (prepInteractive.activeTool !== 'add-halftone') return undefined;
+    if (prepInteractive.addHalftoneMode === 'color' && prepInteractive.addHalftoneColorRgb) {
+      return [
+        {
+          id: 'live-draft',
+          kind: 'color',
+          rgb: prepInteractive.addHalftoneColorRgb,
+          hex: prepInteractive.addHalftoneColorHex,
+          tolerance: prepInteractive.addHalftoneTolerance,
+          coverage: prepInteractive.addHalftoneCoverage,
+          edgeWidthPct: prepInteractive.addHalftoneEdgeWidthPct,
+        },
+      ];
+    }
+    if (prepInteractive.addHalftoneMode === 'brush' && prepInteractive.addHalftoneStrokes.length > 0) {
+      return [
+        {
+          id: 'live-draft',
+          kind: 'brush',
+          strokes: prepInteractive.addHalftoneStrokes,
+          coverage: prepInteractive.addHalftoneCoverage,
+          edgeWidthPct: prepInteractive.addHalftoneEdgeWidthPct,
+        },
+      ];
+    }
+    return undefined;
+  }, [
+    prepInteractive.activeTool,
+    prepInteractive.addHalftoneMode,
+    prepInteractive.addHalftoneColorRgb,
+    prepInteractive.addHalftoneColorHex,
+    prepInteractive.addHalftoneTolerance,
+    prepInteractive.addHalftoneCoverage,
+    prepInteractive.addHalftoneEdgeWidthPct,
+    prepInteractive.addHalftoneStrokes,
+  ]);
+
   // Render active design (both White Shirt & Black Shirt variations) smoothly on change
   useEffect(() => {
     const seq = ++renderSeqRef.current;
@@ -523,6 +563,7 @@ export default function App() {
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: whiteEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
+            extraManualHalftoneRules: liveManualHalftoneRules,
           });
           if (renderSeqRef.current !== seq) return;
           layersByKeyRef.current[whiteLayerKey] = wRes.layers;
@@ -542,6 +583,7 @@ export default function App() {
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: blackEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
+            extraManualHalftoneRules: liveManualHalftoneRules,
           });
           if (renderSeqRef.current !== seq) return;
           layersByKeyRef.current[blackLayerKey] = bRes.layers;
@@ -556,6 +598,7 @@ export default function App() {
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: blackEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
+            extraManualHalftoneRules: liveManualHalftoneRules,
           });
           if (renderSeqRef.current !== seq) return;
           layersByKeyRef.current[blackLayerKey] = bRes.layers;
@@ -575,6 +618,7 @@ export default function App() {
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: whiteEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
+            extraManualHalftoneRules: liveManualHalftoneRules,
           });
           if (renderSeqRef.current !== seq) return;
           layersByKeyRef.current[whiteLayerKey] = wRes.layers;
@@ -601,6 +645,7 @@ export default function App() {
     buildEffectiveOverrides,
     soloLayerId,
     liveNoHalftoneStrokes,
+    liveManualHalftoneRules,
   ]);
 
   const activeResult = variation === 'white' ? whiteResult : blackResult;
@@ -818,6 +863,7 @@ export default function App() {
           preserveExactCanvas: targetDesign.preserveExactCanvas,
           vectorSvg: targetDesign.vectorSvg,
           noHalftoneStrokes: targetDesign.noHalftoneStrokes,
+          manualHalftoneRules: targetDesign.manualHalftoneRules,
         };
 
         const prevEntry = historyRef.current[targetId] ?? { past: [], future: [] };
@@ -883,6 +929,7 @@ export default function App() {
         preserveExactCanvas: activeDesign.preserveExactCanvas,
         vectorSvg: activeDesign.vectorSvg,
         noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+        manualHalftoneRules: activeDesign.manualHalftoneRules,
       };
       setHistoryByDesign((prev) => {
         const entry = prev[targetId] ?? { past: [], future: [] };
@@ -915,6 +962,7 @@ export default function App() {
       preserveExactCanvas: activeDesign.preserveExactCanvas,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+      manualHalftoneRules: activeDesign.manualHalftoneRules,
     };
     setHistoryByDesign((prev) => {
       const entry = prev[targetId] ?? { past: [], future: [] };
@@ -932,6 +980,105 @@ export default function App() {
     showToast('Restored automatic halftones across entire design');
   }, [activeDesign, showToast]);
 
+  const handleCommitManualHalftoneRule = useCallback(
+    (rule: ManualHalftoneRule) => {
+      if (!activeDesign) return;
+      const targetId = activeDesign.id;
+      const currentSnap: DesignSnapshot = {
+        sourceUrl: activeDesign.sourceUrl,
+        kind: activeDesign.kind,
+        preserveExactCanvas: activeDesign.preserveExactCanvas,
+        vectorSvg: activeDesign.vectorSvg,
+        noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+        manualHalftoneRules: activeDesign.manualHalftoneRules,
+      };
+      setHistoryByDesign((prev) => {
+        const entry = prev[targetId] ?? { past: [], future: [] };
+        return {
+          ...prev,
+          [targetId]: {
+            past: [...entry.past.slice(-19), currentSnap],
+            future: [],
+          },
+        };
+      });
+      setDesigns((prev) =>
+        prev.map((d) =>
+          d.id === targetId
+            ? { ...d, manualHalftoneRules: [...(d.manualHalftoneRules ?? []), rule] }
+            : d
+        )
+      );
+      showToast(
+        rule.kind === 'color'
+          ? `Added manual halftone for ${rule.hex.toUpperCase()} (${rule.coverage === 'faded-edges' ? 'faded edges' : 'entire area'})`
+          : `Added brushed halftone (${rule.coverage === 'faded-edges' ? 'faded edges' : 'entire area'})`
+      );
+    },
+    [activeDesign, showToast]
+  );
+
+  const handleRemoveManualHalftoneRule = useCallback(
+    (ruleId: string) => {
+      if (!activeDesign || !activeDesign.manualHalftoneRules?.length) return;
+      const targetId = activeDesign.id;
+      const currentSnap: DesignSnapshot = {
+        sourceUrl: activeDesign.sourceUrl,
+        kind: activeDesign.kind,
+        preserveExactCanvas: activeDesign.preserveExactCanvas,
+        vectorSvg: activeDesign.vectorSvg,
+        noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+        manualHalftoneRules: activeDesign.manualHalftoneRules,
+      };
+      setHistoryByDesign((prev) => {
+        const entry = prev[targetId] ?? { past: [], future: [] };
+        return {
+          ...prev,
+          [targetId]: {
+            past: [...entry.past.slice(-19), currentSnap],
+            future: [],
+          },
+        };
+      });
+      setDesigns((prev) =>
+        prev.map((d) => {
+          if (d.id !== targetId) return d;
+          const remaining = (d.manualHalftoneRules ?? []).filter((r) => r.id !== ruleId);
+          return { ...d, manualHalftoneRules: remaining.length > 0 ? remaining : undefined };
+        })
+      );
+      showToast('Removed manual halftone rule');
+    },
+    [activeDesign, showToast]
+  );
+
+  const handleClearManualHalftoneRules = useCallback(() => {
+    if (!activeDesign || !activeDesign.manualHalftoneRules?.length) return;
+    const targetId = activeDesign.id;
+    const currentSnap: DesignSnapshot = {
+      sourceUrl: activeDesign.sourceUrl,
+      kind: activeDesign.kind,
+      preserveExactCanvas: activeDesign.preserveExactCanvas,
+      vectorSvg: activeDesign.vectorSvg,
+      noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+      manualHalftoneRules: activeDesign.manualHalftoneRules,
+    };
+    setHistoryByDesign((prev) => {
+      const entry = prev[targetId] ?? { past: [], future: [] };
+      return {
+        ...prev,
+        [targetId]: {
+          past: [...entry.past.slice(-19), currentSnap],
+          future: [],
+        },
+      };
+    });
+    setDesigns((prev) =>
+      prev.map((d) => (d.id === targetId ? { ...d, manualHalftoneRules: undefined } : d))
+    );
+    showToast('Cleared all manual halftones');
+  }, [activeDesign, showToast]);
+
   const activeHistory = activeDesign
     ? historyByDesign[activeDesign.id] ?? { past: [], future: [] }
     : { past: [], future: [] };
@@ -945,6 +1092,7 @@ export default function App() {
       preserveExactCanvas: activeDesign.preserveExactCanvas,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+      manualHalftoneRules: activeDesign.manualHalftoneRules,
     };
     setHistoryByDesign((prev) => {
       const entry = prev[activeDesign.id] ?? { past: [], future: [] };
@@ -966,6 +1114,7 @@ export default function App() {
             preserveExactCanvas: prevSnap.preserveExactCanvas,
             vectorSvg: prevSnap.vectorSvg,
             noHalftoneStrokes: prevSnap.noHalftoneStrokes,
+            manualHalftoneRules: prevSnap.manualHalftoneRules,
           }
           : d
       )
@@ -982,6 +1131,7 @@ export default function App() {
       preserveExactCanvas: activeDesign.preserveExactCanvas,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+      manualHalftoneRules: activeDesign.manualHalftoneRules,
     };
     setHistoryByDesign((prev) => {
       const entry = prev[activeDesign.id] ?? { past: [], future: [] };
@@ -1003,6 +1153,7 @@ export default function App() {
             preserveExactCanvas: nextSnap.preserveExactCanvas,
             vectorSvg: nextSnap.vectorSvg,
             noHalftoneStrokes: nextSnap.noHalftoneStrokes,
+            manualHalftoneRules: nextSnap.manualHalftoneRules,
           }
           : d
       )
@@ -1376,6 +1527,10 @@ export default function App() {
         committedNoHalftoneCount={activeDesign.noHalftoneStrokes?.length ?? 0}
         onCommitNoHalftoneStrokes={handleCommitNoHalftoneStrokes}
         onClearNoHalftoneStrokes={handleClearNoHalftoneStrokes}
+        committedManualHalftoneRules={activeDesign.manualHalftoneRules ?? []}
+        onCommitManualHalftoneRule={handleCommitManualHalftoneRule}
+        onRemoveManualHalftoneRule={handleRemoveManualHalftoneRule}
+        onClearManualHalftoneRules={handleClearManualHalftoneRules}
         canUndo={activeHistory.past.length > 0}
         canRedo={activeHistory.future.length > 0}
         onUndo={handleUndoPrep}
@@ -1457,6 +1612,9 @@ export default function App() {
     onExportBothShirtsZip: () => {
       if (activeDesign) handleExportDesignBundle(activeDesign.id);
     },
+    hasManualHalftones:
+      Boolean(activeDesign?.manualHalftoneRules?.length) ||
+      Boolean(liveManualHalftoneRules?.length),
   };
 
   return (

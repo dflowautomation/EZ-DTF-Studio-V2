@@ -10,6 +10,7 @@ import {
   Download,
   Eraser,
   Eye,
+  Grip,
   Hexagon,
   Image as ImageIcon,
   ImageMinus,
@@ -73,6 +74,7 @@ import type { PrepInteractiveState } from '../dtf/prepStateTypes';
 import type {
   DesignMark,
   EraserStroke,
+  ManualHalftoneRule,
   MarkSymbol,
   PrepToolId,
   SelectionMode,
@@ -102,6 +104,10 @@ interface PrepToolPopoverProps {
   committedNoHalftoneCount: number;
   onCommitNoHalftoneStrokes: (strokes: EraserStroke[]) => void;
   onClearNoHalftoneStrokes: () => void;
+  committedManualHalftoneRules: ManualHalftoneRule[];
+  onCommitManualHalftoneRule: (rule: ManualHalftoneRule) => void;
+  onRemoveManualHalftoneRule: (ruleId: string) => void;
+  onClearManualHalftoneRules: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -184,6 +190,7 @@ const TOOL_TITLES: Record<PrepToolId, string> = {
   'ai-vector': 'AI Vector',
   'bg-remove': 'Background Remove',
   eraser: 'Eraser',
+  'add-halftone': 'Add Halftone',
   crop: 'Crop',
   brighten: 'Brighten Design',
   'extra-menu': 'Extra Features',
@@ -213,6 +220,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   committedNoHalftoneCount,
   onCommitNoHalftoneStrokes,
   onClearNoHalftoneStrokes,
+  committedManualHalftoneRules,
+  onCommitManualHalftoneRule,
+  onRemoveManualHalftoneRule,
+  onClearManualHalftoneRules,
   canUndo,
   canRedo,
   onUndo,
@@ -256,6 +267,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   const [bgChokePx, setBgChokePx] = useState<number>(2);
 
   // 5. Eraser state uses interactive.eraserMode synced with CanvasStage & App live de-halftoning
+
+  // 5b. Add Halftone state
+  const [halftonePalette, setHalftonePalette] = useState<string[]>([]);
+  const halftoneColorPickerRef = useRef<HTMLInputElement>(null);
 
   // 6. Crop state
   const [autoCropTol, setAutoCropTol] = useState<number>(24);
@@ -346,7 +361,17 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       eraserActive: tool === 'eraser',
       eraserMode: 'design',
       eraserStrokes: [],
-      clickPickPurpose: 'none',
+      clickPickPurpose: tool === 'add-halftone' ? 'halftone-color' : 'none',
+      addHalftoneMode: 'color',
+      addHalftoneCoverage: 'entire',
+      addHalftoneEdgeWidthPct: 16,
+      addHalftoneColorRgb: null,
+      addHalftoneColorHex: '#000000',
+      addHalftoneTolerance: 36,
+      addHalftoneBrushActive: false,
+      addHalftoneBrushType: 'circle',
+      addHalftoneBrushSizePx: 36,
+      addHalftoneStrokes: [],
       recolorBrushActive: tool === 'recolor',
       recolorStrokes: [],
       strayIslands: [],
@@ -372,6 +397,11 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     if (!lastPickedColor) return;
     if (tool === 'bg-remove' && bgSubMode === 'by-color') {
       setBgTargetHex(lastPickedColor.hex);
+    } else if (tool === 'add-halftone' && interactive.clickPickPurpose === 'halftone-color') {
+      onPatchInteractive({
+        addHalftoneColorRgb: lastPickedColor.rgb,
+        addHalftoneColorHex: lastPickedColor.hex,
+      });
     } else if (tool === 'recolor' && interactive.clickPickPurpose === 'recolor-pick') {
       setRecolorColor(lastPickedColor.hex);
       setRecolorHasColor(true);
@@ -384,10 +414,12 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastPickedColor]);
 
-  // Extract palette when opening Cleanup Edges
+  // Extract palette when opening Cleanup Edges or Add Halftone
   useEffect(() => {
     if (tool === 'cleanup-edges' && workingCanvas) {
       setCleanupColors(extractDominantColors(workingCanvas, 8));
+    } else if (tool === 'add-halftone' && workingCanvas) {
+      setHalftonePalette(extractDominantColors(workingCanvas, 8));
     }
   }, [tool, workingCanvas]);
 
@@ -563,6 +595,13 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
         onPatchInteractive({ previewCanvas: res, clickPickPurpose: 'none' });
       } else {
         onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'none' });
+      }
+      return;
+    }
+
+    if (tool === 'add-halftone') {
+      if (interactive.previewCanvas) {
+        onPatchInteractive({ previewCanvas: null });
       }
       return;
     }
@@ -1015,8 +1054,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 })
               }
               className={`px-2 py-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${active
-                  ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                  : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
+                ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
                 }`}
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -1144,8 +1183,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     data-tooltip={opt.tip}
                     onClick={() => setUpscaleMode(opt.id)}
                     className={`py-2 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${upscaleMode === opt.id
-                        ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
+                      ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                       }`}
                   >
                     {opt.label}
@@ -1165,8 +1204,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     data-tooltip="Flatten transparent pixels onto white before upscaling"
                     onClick={() => setUpscaleBg('white')}
                     className={`px-3 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${upscaleBg === 'white'
-                        ? 'bg-[var(--bg-selected)] border-[#38BDF8] text-[var(--text-primary)]'
-                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      ? 'bg-[var(--bg-selected)] border-[#38BDF8] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                   >
                     <span className="w-3.5 h-3.5 rounded-xs bg-white border border-neutral-400" />
@@ -1177,8 +1216,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     data-tooltip="Flatten transparent pixels onto black before upscaling"
                     onClick={() => setUpscaleBg('black')}
                     className={`px-3 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${upscaleBg === 'black'
-                        ? 'bg-[var(--bg-selected)] border-[#38BDF8] text-[var(--text-primary)]'
-                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      ? 'bg-[var(--bg-selected)] border-[#38BDF8] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                   >
                     <span className="w-3.5 h-3.5 rounded-xs bg-black border border-neutral-500" />
@@ -1322,8 +1361,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                       data-tooltip={`Generate AI edited artwork at ${res} resolution`}
                       onClick={() => setAiEditResolution(res)}
                       className={`py-1.5 rounded-md border text-xs font-semibold cursor-pointer ${aiEditResolution === res
-                          ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                          : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                         }`}
                     >
                       {res}
@@ -1350,8 +1389,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                       data-tooltip={`Output AI edit on a ${bg.label.toLowerCase()} background`}
                       onClick={() => setAiEditBg(bg.id)}
                       className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${aiEditBg === bg.id
-                          ? 'bg-[var(--bg-selected)] border-[#38BDF8] text-[var(--text-primary)]'
-                          : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        ? 'bg-[var(--bg-selected)] border-[#38BDF8] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                         }`}
                     >
                       {bg.label}
@@ -1413,8 +1452,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   data-tooltip="Fast clean SVG vectorization preserving smooth gradients"
                   onClick={() => setVectorMode('basic')}
                   className={`py-2 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${vectorMode === 'basic'
-                      ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                    : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                     }`}
                 >
                   Basic (gradients)
@@ -1424,8 +1463,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   data-tooltip="High-precision layered Bezier SVG vectorization"
                   onClick={() => setVectorMode('premium')}
                   className={`py-2 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${vectorMode === 'premium'
-                      ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                    : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                     }`}
                 >
                   Premium
@@ -1499,8 +1538,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 data-tooltip="Pick or click any background color on the artwork to remove it"
                 onClick={() => setBgSubMode(bgSubMode === 'by-color' ? 'menu' : 'by-color')}
                 className={`w-full py-2.5 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer ${bgSubMode === 'by-color'
-                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                    : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
+                  ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                  : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
                   }`}
               >
                 <Pipette className="w-3.5 h-3.5" />
@@ -1512,8 +1551,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 data-tooltip="Automatically flood-fill and remove the outer background from image edges"
                 onClick={() => setBgSubMode(bgSubMode === 'auto' ? 'menu' : 'auto')}
                 className={`w-full py-2.5 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer ${bgSubMode === 'auto'
-                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                    : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
+                  ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                  : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
                   }`}
               >
                 <ImageMinus className="w-3.5 h-3.5" />
@@ -1525,8 +1564,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 data-tooltip="Choke outer alpha edges by 1–6 pixels to eliminate halo fringes"
                 onClick={() => setBgSubMode(bgSubMode === 'outer' ? 'menu' : 'outer')}
                 className={`w-full py-2.5 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer ${bgSubMode === 'outer'
-                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                    : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
+                  ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                  : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
                   }`}
               >
                 <Scissors className="w-3.5 h-3.5" />
@@ -1695,8 +1734,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                       })
                     }
                     className={`py-2 px-1.5 rounded-lg border text-[11px] font-medium leading-tight cursor-pointer ${interactive.eraserMode === m.id
-                        ? 'bg-[#0284C7] border-[#38BDF8] text-white'
-                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                   >
                     {m.label}
@@ -1721,8 +1760,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     data-tooltip={t.tip}
                     onClick={() => onPatchInteractive({ eraserBrushType: t.id })}
                     className={`py-2 px-1.5 rounded-lg border text-[11px] font-medium leading-tight cursor-pointer ${interactive.eraserBrushType === t.id
-                        ? 'bg-[#0284C7] border-[#38BDF8] text-white'
-                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                   >
                     {t.label}
@@ -1811,6 +1850,388 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
           </div>
         )}
 
+        {/* ==================== 5B. ADD HALFTONE ==================== */}
+        {tool === 'add-halftone' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
+              {/* Selection Method: Pick Color vs Brush Area */}
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                  Method
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-tooltip="Pick any color on the artwork to convert matching pixels into halftone dots"
+                    onClick={() =>
+                      onPatchInteractive({
+                        addHalftoneMode: 'color',
+                        clickPickPurpose: 'halftone-color',
+                        addHalftoneBrushActive: false,
+                      })
+                    }
+                    className={`py-2 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${interactive.addHalftoneMode === 'color'
+                        ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                  >
+                    <Pipette className="w-3.5 h-3.5" />
+                    <span>Pick Color</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-tooltip="Brush directly over areas on the canvas to apply halftone dots"
+                    onClick={() =>
+                      onPatchInteractive({
+                        addHalftoneMode: 'brush',
+                        clickPickPurpose: 'none',
+                        addHalftoneBrushActive: true,
+                      })
+                    }
+                    className={`py-2 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${interactive.addHalftoneMode === 'brush'
+                        ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                  >
+                    <Paintbrush className="w-3.5 h-3.5" />
+                    <span>Brush Area</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Coverage: Entire Area vs Faded Edges */}
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                  Halftone Coverage
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      {
+                        id: 'entire',
+                        label: 'Entire Area',
+                        tip: 'Apply uniform halftone dots across the whole selected color or brushed area',
+                      },
+                      {
+                        id: 'faded-edges',
+                        label: 'Faded Edges',
+                        tip: 'Keep center solid and fade edges out into progressive halftone dots',
+                      },
+                    ] as const
+                  ).map((cov) => (
+                    <button
+                      key={cov.id}
+                      type="button"
+                      data-tooltip={cov.tip}
+                      onClick={() => onPatchInteractive({ addHalftoneCoverage: cov.id })}
+                      className={`py-2 px-2 rounded-lg border text-[11px] font-medium cursor-pointer ${interactive.addHalftoneCoverage === cov.id
+                          ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                          : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                    >
+                      {cov.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {interactive.addHalftoneCoverage === 'faded-edges' && (
+                <div>
+                  <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                    <span>EDGE FADE DEPTH</span>
+                    <span className="font-mono-tabular">{interactive.addHalftoneEdgeWidthPct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Halftone edge fade depth"
+                    min={4}
+                    max={45}
+                    value={interactive.addHalftoneEdgeWidthPct}
+                    onChange={(e) =>
+                      onPatchInteractive({ addHalftoneEdgeWidthPct: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#0EA5E9]"
+                  />
+                </div>
+              )}
+
+              {/* Mode-specific controls */}
+              {interactive.addHalftoneMode === 'color' ? (
+                <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        aria-label="Choose target halftone color"
+                        data-tooltip="Open custom color picker, or click directly on the Studio artwork"
+                        onClick={() => halftoneColorPickerRef.current?.click()}
+                        className="w-7 h-7 rounded-md border border-[var(--border-strong)] shrink-0 cursor-pointer"
+                        style={{
+                          backgroundColor: interactive.addHalftoneColorRgb
+                            ? interactive.addHalftoneColorHex
+                            : '#1F2937',
+                        }}
+                      />
+                      <input
+                        ref={halftoneColorPickerRef}
+                        type="color"
+                        value={interactive.addHalftoneColorHex}
+                        onChange={(e) => {
+                          const hex = e.target.value;
+                          onPatchInteractive({
+                            addHalftoneColorHex: hex,
+                            addHalftoneColorRgb: hexToRgb(hex),
+                          });
+                        }}
+                        className="sr-only"
+                        aria-label="Target color for halftone"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-[var(--text-primary)] truncate">
+                          {interactive.addHalftoneColorRgb
+                            ? interactive.addHalftoneColorHex.toUpperCase()
+                            : 'Click artwork to pick'}
+                        </div>
+                        <div className="text-[10px] text-[var(--text-muted)]">
+                          Eyedropper active on Studio
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {halftonePalette.length > 0 && (
+                    <div>
+                      <div className="text-[10px] text-[var(--text-muted)] mb-1">
+                        Detected colors
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {halftonePalette.map((hex) => {
+                          const active =
+                            Boolean(interactive.addHalftoneColorRgb) &&
+                            interactive.addHalftoneColorHex.toLowerCase() === hex.toLowerCase();
+                          return (
+                            <button
+                              key={hex}
+                              type="button"
+                              aria-label={`Select color ${hex}`}
+                              data-tooltip={`Target ${hex} for halftone`}
+                              onClick={() =>
+                                onPatchInteractive({
+                                  addHalftoneColorHex: hex,
+                                  addHalftoneColorRgb: hexToRgb(hex),
+                                })
+                              }
+                              className={`w-6 h-6 rounded border cursor-pointer ${active
+                                  ? 'ring-2 ring-[#38BDF8] border-white'
+                                  : 'border-[var(--border-strong)]'
+                                }`}
+                              style={{ backgroundColor: hex }}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                      <span>COLOR TOLERANCE</span>
+                      <span className="font-mono-tabular">{interactive.addHalftoneTolerance}</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Halftone color match tolerance"
+                      min={5}
+                      max={110}
+                      value={interactive.addHalftoneTolerance}
+                      onChange={(e) =>
+                        onPatchInteractive({ addHalftoneTolerance: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#0EA5E9]"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Brush Type
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'circle', label: 'Circle' },
+                        { id: 'square', label: 'Square' },
+                        { id: 'soft', label: 'Soft Brush' },
+                      ] as const
+                    ).map((bt) => (
+                      <button
+                        key={bt.id}
+                        type="button"
+                        onClick={() => onPatchInteractive({ addHalftoneBrushType: bt.id })}
+                        className={`py-1.5 px-1.5 rounded-lg border text-[11px] font-medium cursor-pointer ${interactive.addHalftoneBrushType === bt.id
+                            ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                            : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                          }`}
+                      >
+                        {bt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                      <span>BRUSH SIZE: {interactive.addHalftoneBrushSizePx} PX</span>
+                      <span>{interactive.addHalftoneStrokes.length} strokes</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Halftone brush size"
+                      min={6}
+                      max={140}
+                      value={interactive.addHalftoneBrushSizePx}
+                      onChange={(e) =>
+                        onPatchInteractive({ addHalftoneBrushSizePx: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#0EA5E9]"
+                    />
+                  </div>
+
+                  {interactive.addHalftoneStrokes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onPatchInteractive({
+                          addHalftoneStrokes: interactive.addHalftoneStrokes.slice(0, -1),
+                        })
+                      }
+                      className="w-full py-1.5 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Undo2 className="w-3 h-3" />
+                      <span>Undo Last Stroke</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                Controlled live by the Right Sidebar <span className="text-[var(--text-primary)] font-medium">Halftone &amp; Ink</span> sliders (LPI, Ventilation, Threshold, Angle &amp; Dot Geometry).
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={
+                  interactive.addHalftoneMode === 'color'
+                    ? !interactive.addHalftoneColorRgb
+                    : interactive.addHalftoneStrokes.length === 0
+                }
+                data-tooltip="Clear current uncommitted halftone selection"
+                onClick={() =>
+                  onPatchInteractive({
+                    addHalftoneColorRgb: null,
+                    addHalftoneStrokes: [],
+                  })
+                }
+                className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer disabled:opacity-45"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  interactive.addHalftoneMode === 'color'
+                    ? !interactive.addHalftoneColorRgb
+                    : interactive.addHalftoneStrokes.length === 0
+                }
+                data-tooltip="Apply this halftone selection to the artwork"
+                onClick={() => {
+                  if (interactive.addHalftoneMode === 'color') {
+                    if (!interactive.addHalftoneColorRgb) return;
+                    onCommitManualHalftoneRule({
+                      id: `mh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      kind: 'color',
+                      rgb: interactive.addHalftoneColorRgb,
+                      hex: interactive.addHalftoneColorHex,
+                      tolerance: interactive.addHalftoneTolerance,
+                      coverage: interactive.addHalftoneCoverage,
+                      edgeWidthPct: interactive.addHalftoneEdgeWidthPct,
+                    });
+                    onPatchInteractive({ addHalftoneColorRgb: null });
+                  } else {
+                    if (interactive.addHalftoneStrokes.length === 0) return;
+                    onCommitManualHalftoneRule({
+                      id: `mh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      kind: 'brush',
+                      strokes: interactive.addHalftoneStrokes,
+                      coverage: interactive.addHalftoneCoverage,
+                      edgeWidthPct: interactive.addHalftoneEdgeWidthPct,
+                    });
+                    onPatchInteractive({ addHalftoneStrokes: [] });
+                  }
+                }}
+                className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"
+              >
+                Apply
+              </button>
+            </div>
+
+            {committedManualHalftoneRules.length > 0 && (
+              <div className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Applied Halftones ({committedManualHalftoneRules.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onClearManualHalftoneRules}
+                    className="text-[11px] text-red-400 hover:text-red-300 cursor-pointer"
+                  >
+                    Clear All
+                  </button>
+                </div>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
+                  {committedManualHalftoneRules.map((rule) => (
+                    <div
+                      key={rule.id}
+                      className="flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-[var(--bg-item)] border border-[var(--border-subtle)] text-[11px]"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {rule.kind === 'color' ? (
+                          <span
+                            className="w-3.5 h-3.5 rounded-xs border border-white/30 shrink-0"
+                            style={{ backgroundColor: rule.hex }}
+                          />
+                        ) : (
+                          <Grip className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                        )}
+                        <span className="truncate text-[var(--text-primary)]">
+                          {rule.kind === 'color'
+                            ? `${rule.hex.toUpperCase()} (±${rule.tolerance})`
+                            : `Brush (${rule.strokes.length} strokes)`}
+                          {' · '}
+                          {rule.coverage === 'faded-edges'
+                            ? `Faded Edges ${rule.edgeWidthPct}%`
+                            : 'Entire Area'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Remove halftone rule"
+                        data-tooltip="Remove this manual halftone"
+                        onClick={() => onRemoveManualHalftoneRule(rule.id)}
+                        className="p-0.5 text-[var(--text-muted)] hover:text-red-400 shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ==================== 6. CROP ==================== */}
         {tool === 'crop' && (
           <div className="space-y-3">
@@ -1843,8 +2264,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     })
                   }
                   className={`py-2.5 px-3 rounded-lg border font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${interactive.cropActive
-                      ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                      : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]'
+                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                    : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]'
                     }`}
                 >
                   <Square className="w-3.5 h-3.5" />
@@ -2146,8 +2567,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 data-tooltip="Toggle full black-and-white grayscale conversion"
                 onClick={() => setBlackAndWhite((v) => !v)}
                 className={`w-full py-2 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer ${blackAndWhite
-                    ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                    : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)]'
+                  ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                  : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)]'
                   }`}
               >
                 <Contrast className="w-3.5 h-3.5" />
@@ -2216,8 +2637,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     data-tooltip={tab.tip}
                     onClick={() => handleSelectRecolorTab(tab.id)}
                     className={`py-2 px-1 rounded-lg border flex flex-col items-center gap-1 text-[10.5px] font-medium leading-tight cursor-pointer ${active
-                        ? 'bg-[#0284C7] border-[#38BDF8] text-white'
-                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -2249,8 +2670,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                         onPatchInteractive({ recolorBrushColor: hex });
                       }}
                       className={`w-6 h-6 rounded border cursor-pointer ${recolorColor.toUpperCase() === hex
-                          ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
-                          : 'border-neutral-500/70'
+                        ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
+                        : 'border-neutral-500/70'
                         }`}
                       style={{ backgroundColor: hex }}
                     />
@@ -2277,8 +2698,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                       })
                     }
                     className={`w-7 h-7 rounded-md border inline-flex items-center justify-center cursor-pointer ${interactive.clickPickPurpose === 'recolor-pick'
-                        ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                        : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-secondary)]'
+                      ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                      : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-secondary)]'
                       }`}
                   >
                     <Pipette className="w-3.5 h-3.5" />
@@ -2720,8 +3141,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                         data-tooltip={`Use ${t.label} selector to toggle stray pixel islands`}
                         onClick={() => onPatchInteractive({ strayBrushMode: t.id })}
                         className={`py-1.5 px-1 rounded-md border text-[10.5px] inline-flex items-center justify-center gap-1 cursor-pointer ${interactive.strayBrushMode === t.id
-                            ? 'bg-[#2563EB] border-[#38BDF8] text-white'
-                            : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                          ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                          : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                           }`}
                       >
                         <Icon className="w-3 h-3" />
@@ -3057,8 +3478,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     data-tooltip={`${eff.label}: ${eff.desc}`}
                     onClick={() => setSelectedEffect(eff.id)}
                     className={`p-1.5 rounded-lg border text-center flex flex-col items-center gap-1 transition-all cursor-pointer ${active
-                        ? 'bg-[var(--bg-selected)] border-[#38BDF8] ring-1 ring-[#38BDF8]'
-                        : 'bg-[var(--bg-card)] border-[var(--border-subtle)] hover:border-[var(--border-hover)]'
+                      ? 'bg-[var(--bg-selected)] border-[#38BDF8] ring-1 ring-[#38BDF8]'
+                      : 'bg-[var(--bg-card)] border-[var(--border-subtle)] hover:border-[var(--border-hover)]'
                       }`}
                   >
                     <div className="w-full aspect-square rounded bg-transparency-grid overflow-hidden flex items-center justify-center p-1">
@@ -3112,8 +3533,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                             data-tooltip={`Use ${hex} as the effect tint or outline color`}
                             onClick={() => setEffectAccentHex(hex)}
                             className={`w-5 h-5 rounded border cursor-pointer ${effectAccentHex.toUpperCase() === hex
-                                ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
-                                : 'border-neutral-500/70'
+                              ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
+                              : 'border-neutral-500/70'
                               }`}
                             style={{ backgroundColor: hex }}
                           />
@@ -3270,8 +3691,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                       <div
                         key={m.id}
                         className={`px-2.5 py-1.5 rounded-md border flex items-center justify-between ${m.id === interactive.selectedMarkId
-                            ? 'bg-[var(--bg-selected)] border-[#38BDF8]'
-                            : 'bg-[var(--bg-item)] border-[var(--border-subtle)]'
+                          ? 'bg-[var(--bg-selected)] border-[#38BDF8]'
+                          : 'bg-[var(--bg-item)] border-[var(--border-subtle)]'
                           }`}
                       >
                         <button

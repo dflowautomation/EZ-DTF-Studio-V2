@@ -38,6 +38,7 @@ export type PrepToolId =
   | 'ai-vector'
   | 'bg-remove'
   | 'eraser'
+  | 'add-halftone'
   | 'crop'
   | 'brighten'
   | 'extra-menu'
@@ -122,6 +123,31 @@ export interface RecolorBrushStroke {
   mode: 'anything' | 'pixels' | 'layer-behind';
 }
 
+export type ManualHalftoneCoverage = 'entire' | 'faded-edges';
+
+export interface ManualHalftoneColorRule {
+  id: string;
+  kind: 'color';
+  rgb: [number, number, number];
+  hex: string;
+  /** Euclidean RGB color match tolerance (5..110) */
+  tolerance: number;
+  coverage: ManualHalftoneCoverage;
+  /** Edge fade depth in % of min(w, h) when coverage === 'faded-edges' (4..45) */
+  edgeWidthPct: number;
+}
+
+export interface ManualHalftoneBrushRule {
+  id: string;
+  kind: 'brush';
+  strokes: EraserStroke[];
+  coverage: ManualHalftoneCoverage;
+  /** Edge fade depth in % of min(w, h) when coverage === 'faded-edges' (4..45) */
+  edgeWidthPct: number;
+}
+
+export type ManualHalftoneRule = ManualHalftoneColorRule | ManualHalftoneBrushRule;
+
 export const CM_PER_INCH = 2.54;
 
 export function inchesToUnit(inches: number, unit: MeasurementUnit): number {
@@ -182,6 +208,8 @@ export interface DesignAsset {
   vectorSvg?: string;
   /** Brush regions where halftones should be suppressed and rendered as solid ink */
   noHalftoneStrokes?: EraserStroke[];
+  /** Manual halftone rules applied via Add Halftone (color pick or brushed area) */
+  manualHalftoneRules?: ManualHalftoneRule[];
 }
 
 export interface HalftoneSettings {

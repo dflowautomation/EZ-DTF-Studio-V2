@@ -1,6 +1,7 @@
 import type {
   DesignMark,
   EraserStroke,
+  ManualHalftoneCoverage,
   PrepToolId,
   RecolorBrushStroke,
   SelectionMode,
@@ -31,8 +32,19 @@ export interface PrepInteractiveState {
   eraserBrushType: 'circle' | 'square' | 'soft';
   eraserSizePx: number;
   eraserStrokes: EraserStroke[];
-  /** Eyedropper / Click-to-pick mode (for Remove By Color, Recolor Eyedropper, Recolor By Click) */
-  clickPickPurpose: 'none' | 'bg-color' | 'recolor-pick' | 'recolor-click';
+  /** Eyedropper / Click-to-pick mode (for Remove By Color, Recolor Eyedropper, Recolor By Click, Add Halftone) */
+  clickPickPurpose: 'none' | 'bg-color' | 'recolor-pick' | 'recolor-click' | 'halftone-color';
+  /** Add Halftone interactive mode & brush/color draft */
+  addHalftoneMode: 'color' | 'brush';
+  addHalftoneCoverage: ManualHalftoneCoverage;
+  addHalftoneEdgeWidthPct: number;
+  addHalftoneColorRgb: [number, number, number] | null;
+  addHalftoneColorHex: string;
+  addHalftoneTolerance: number;
+  addHalftoneBrushActive: boolean;
+  addHalftoneBrushType: 'circle' | 'square' | 'soft';
+  addHalftoneBrushSizePx: number;
+  addHalftoneStrokes: EraserStroke[];
   /** Recolor brush interactive drawing */
   recolorBrushActive: boolean;
   recolorBrushColor: string;
@@ -68,6 +80,16 @@ export function createInitialPrepInteractiveState(): PrepInteractiveState {
     eraserSizePx: 28,
     eraserStrokes: [],
     clickPickPurpose: 'none',
+    addHalftoneMode: 'color',
+    addHalftoneCoverage: 'entire',
+    addHalftoneEdgeWidthPct: 16,
+    addHalftoneColorRgb: null,
+    addHalftoneColorHex: '#000000',
+    addHalftoneTolerance: 36,
+    addHalftoneBrushActive: false,
+    addHalftoneBrushType: 'circle',
+    addHalftoneBrushSizePx: 36,
+    addHalftoneStrokes: [],
     recolorBrushActive: false,
     recolorBrushColor: '#FFFFFF',
     recolorBrushSizePx: 26,

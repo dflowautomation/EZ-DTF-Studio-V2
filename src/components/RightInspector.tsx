@@ -33,6 +33,7 @@ interface RightInspectorProps {
   onExportPng: () => void;
   onExportPsd: () => void;
   onExportBothShirtsZip: () => void;
+  hasManualHalftones?: boolean;
   onCloseDrawer?: () => void;
 }
 
@@ -60,8 +61,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onExportPng,
   onExportPsd,
   onExportBothShirtsZip,
+  hasManualHalftones = false,
   onCloseDrawer,
 }) => {
+  const controlsActive = settings.enabled || Boolean(hasManualHalftones);
   const [activeTab, setActiveTab] = useState<'halftone' | 'layers'>('halftone');
   const [expandedLayerId, setExpandedLayerId] = useState<string | null>(null);
   const lpiId = useId();
@@ -130,7 +133,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   Dark-Area Halftone
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  Softens heavy ink on fabric
+                  {hasManualHalftones
+                    ? 'Controls auto & manual halftones live'
+                    : 'Softens heavy ink on fabric'}
                 </div>
               </div>
               <button
@@ -156,8 +161,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
 
             <div
-              inert={!settings.enabled ? true : undefined}
-              className={settings.enabled ? 'space-y-4' : 'space-y-4 opacity-45 pointer-events-none'}
+              inert={!controlsActive ? true : undefined}
+              className={controlsActive ? 'space-y-4' : 'space-y-4 opacity-45 pointer-events-none'}
             >
               {/* LPI Frequency */}
               <div>
@@ -172,7 +177,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 <input
                   id={lpiId}
                   type="range"
-                  disabled={!settings.enabled}
+                  disabled={!controlsActive}
                   min={24}
                   max={54}
                   step={1}
@@ -199,7 +204,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 <input
                   id={ventilationId}
                   type="range"
-                  disabled={!settings.enabled}
+                  disabled={!controlsActive}
                   min={12}
                   max={55}
                   step={1}
@@ -228,7 +233,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 <input
                   id={thresholdId}
                   type="range"
-                  disabled={!settings.enabled}
+                  disabled={!controlsActive}
                   min={35}
                   max={85}
                   step={1}

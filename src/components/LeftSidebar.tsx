@@ -5,6 +5,7 @@ import {
   Crop,
   Download,
   Eraser,
+  Grip,
   HelpCircle,
   ImageMinus,
   Redo2,
@@ -617,6 +618,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               icon: Eraser,
               tip: 'Erase parts of the design, halftone dots, or distress borders directly on canvas',
               active: activePrepTool === 'eraser',
+            },
+            {
+              id: 'add-halftone' as PrepToolId,
+              label: 'Add Halftone',
+              icon: Grip,
+              tip: 'Manually add halftone dots by picking a color or brushing an area (full area or faded edges)',
+              active: activePrepTool === 'add-halftone',
             },
             {
               id: 'crop' as PrepToolId,

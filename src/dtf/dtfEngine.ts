@@ -7,6 +7,7 @@ import type {
   GarmentVariation,
   HalftoneSettings,
   LayerOverride,
+  ManualHalftoneRule,
   RenderedLayer,
 } from './types';
 
@@ -666,6 +667,273 @@ function rasterizeNoHalftoneMask(
   return mask;
 }
 
+function rasterizeBrushStrengthMask(
+  strokes: EraserStroke[],
+  w: number,
+  h: number
+): Float32Array {
+  const strength = new Float32Array(w * h);
+  if (strokes.length === 0) return strength;
+
+  const maskCanvas = createCanvas(w, h);
+  const ctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return strength;
+
+  for (const stroke of strokes) {
+    if (stroke.points.length === 0) continue;
+    const radius = Math.max(2, (stroke.sizePx / 600) * Math.max(w, h) * 0.5);
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (stroke.brushType === 'soft') {
+      ctx.filter = `blur(${Math.max(2, Math.round(radius * 0.45))}px)`;
+    }
+
+    if (stroke.brushType === 'square') {
+      const stepPx = Math.max(1, radius * 0.4);
+      for (let i = 0; i < stroke.points.length; i++) {
+        const x0 = stroke.points[i].x * w;
+        const y0 = stroke.points[i].y * h;
+        if (i === 0) {
+          ctx.fillRect(x0 - radius, y0 - radius, radius * 2, radius * 2);
+          continue;
+        }
+        const pxPrev = stroke.points[i - 1].x * w;
+        const pyPrev = stroke.points[i - 1].y * h;
+        const dist = Math.hypot(x0 - pxPrev, y0 - pyPrev);
+        const steps = Math.max(1, Math.ceil(dist / stepPx));
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          const sx = pxPrev + (x0 - pxPrev) * t;
+          const sy = pyPrev + (y0 - pyPrev) * t;
+          ctx.fillRect(sx - radius, sy - radius, radius * 2, radius * 2);
+        }
+      }
+      ctx.restore();
+      continue;
+    }
+
+    ctx.lineWidth = radius * 2;
+    ctx.beginPath();
+    stroke.points.forEach((pt, idx) => {
+      const px = pt.x * w;
+      const py = pt.y * h;
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    if (stroke.points.length === 1) {
+      ctx.arc(stroke.points[0].x * w, stroke.points[0].y * h, radius, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  const data = ctx.getImageData(0, 0, w, h).data;
+  for (let i = 0; i < w * h; i++) {
+    strength[i] = data[i * 4 + 3] / 255;
+  }
+  return strength;
+}
+
+/**
+ * Applies user-authored manual halftone rules (by picked color or brushed region) across
+ * all separated layers using the active Right Sidebar Halftone & Ink controls.
+ */
+function applyManualHalftoneRulesToLayers(params: {
+  layersList: InternalLayerDef[];
+  src: Uint8ClampedArray;
+  w: number;
+  h: number;
+  rules: ManualHalftoneRule[];
+  noHalftoneMask: Uint8Array | null;
+  settings: HalftoneSettings;
+  cellPx: number;
+  cosA: number;
+  sinA: number;
+}): number {
+  const { layersList, src, w, h, rules, noHalftoneMask, settings, cellPx, cosA, sinA } = params;
+  if (rules.length === 0 || layersList.length === 0) return 0;
+
+  const totalPixels = w * h;
+  const visR = new Uint8Array(totalPixels);
+  const visG = new Uint8Array(totalPixels);
+  const visB = new Uint8Array(totalPixels);
+  const visA = new Uint8Array(totalPixels);
+  const artworkMask = new Uint8Array(totalPixels);
+
+  // Build effective composited RGBA across layers bottom-to-top
+  for (let i = 0; i < totalPixels; i++) {
+    const o = i * 4;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let a = 0;
+    for (let li = 0; li < layersList.length; li++) {
+      const ld = layersList[li].data;
+      const la = ld[o + 3] / 255;
+      if (la <= 0) continue;
+      const lr = ld[o];
+      const lg = ld[o + 1];
+      const lb = ld[o + 2];
+      const outA = la + a * (1 - la);
+      if (outA > 0) {
+        r = (lr * la + r * a * (1 - la)) / outA;
+        g = (lg * la + g * a * (1 - la)) / outA;
+        b = (lb * la + b * a * (1 - la)) / outA;
+        a = outA;
+      }
+    }
+    const ai = Math.round(Math.max(0, Math.min(255, a * 255)));
+    visR[i] = Math.round(r);
+    visG[i] = Math.round(g);
+    visB[i] = Math.round(b);
+    visA[i] = ai;
+    if (ai > 12) artworkMask[i] = 1;
+  }
+
+  // Tie strength & fade slope cleanly to Right Sidebar Halftone & Ink sliders
+  const ventFrac = settings.softnessVentilation / 100; // 0.12 .. 0.55
+  const threshShift = (settings.darkThreshold - 58) / 100; // -0.23 .. +0.27
+  const openAmount = Math.max(0.12, Math.min(0.82, ventFrac * 1.15 + threshShift * 0.45));
+  const entireInkDensity = 1 - openAmount;
+  const fadeExponent = Math.max(0.55, Math.min(2.2, 0.75 + ventFrac * 1.15 + threshShift * 0.6));
+
+  let maxNeededEdgePx = settings.protectFineEdges ? 4 : 0;
+  let needsArtworkEdgeDist = settings.protectFineEdges;
+  for (const rule of rules) {
+    if (rule.coverage === 'faded-edges') {
+      needsArtworkEdgeDist = true;
+      const px = Math.max(4, Math.round((rule.edgeWidthPct / 100) * Math.min(w, h) * 0.5));
+      if (px > maxNeededEdgePx) maxNeededEdgePx = px;
+    }
+  }
+  const artworkEdgeDist = needsArtworkEdgeDist
+    ? computeDistanceField(artworkMask, w, h, maxNeededEdgePx)
+    : null;
+
+  const targetDensity = new Float32Array(totalPixels).fill(2);
+
+  for (const rule of rules) {
+    const maxEdgePx = Math.max(4, Math.round((rule.edgeWidthPct / 100) * Math.min(w, h) * 0.5));
+
+    if (rule.kind === 'color') {
+      const [tr, tg, tb] = rule.rgb;
+      const tol = rule.tolerance;
+      const colorMask = new Uint8Array(totalPixels);
+      for (let i = 0; i < totalPixels; i++) {
+        if (visA[i] <= 12) continue;
+        const o = i * 4;
+        const matchVis = Math.hypot(visR[i] - tr, visG[i] - tg, visB[i] - tb) <= tol;
+        const matchSrc =
+          src[o + 3] > 12 && Math.hypot(src[o] - tr, src[o + 1] - tg, src[o + 2] - tb) <= tol;
+        if (matchVis || matchSrc) colorMask[i] = 1;
+      }
+
+      if (rule.coverage === 'entire') {
+        for (let i = 0; i < totalPixels; i++) {
+          if (colorMask[i] === 0) continue;
+          if (settings.protectFineEdges && artworkEdgeDist && artworkEdgeDist[i] < 1.2 && visA[i] > 200) {
+            continue;
+          }
+          if (entireInkDensity < targetDensity[i]) {
+            targetDensity[i] = entireInkDensity;
+          }
+        }
+      } else {
+        const dist = computeDistanceField(colorMask, w, h, maxEdgePx);
+        for (let i = 0; i < totalPixels; i++) {
+          if (colorMask[i] === 0) continue;
+          const geomFade = Math.min(1, dist[i] / maxEdgePx);
+          const alphaFade = visA[i] / 255;
+          const edgeT = Math.min(geomFade, alphaFade);
+          if (edgeT < 0.985) {
+            const d = 0.06 + 0.9 * Math.pow(edgeT, fadeExponent);
+            if (d < targetDensity[i]) targetDensity[i] = d;
+          }
+        }
+      }
+    } else {
+      const brushStrength = rasterizeBrushStrengthMask(rule.strokes, w, h);
+
+      if (rule.coverage === 'entire') {
+        for (let i = 0; i < totalPixels; i++) {
+          if (visA[i] <= 12 || brushStrength[i] <= 0.04) continue;
+          if (settings.protectFineEdges && artworkEdgeDist && artworkEdgeDist[i] < 1.2 && visA[i] > 200) {
+            continue;
+          }
+          const effectiveOpen = openAmount * brushStrength[i];
+          const d = 1 - effectiveOpen;
+          if (d < 0.985 && d < targetDensity[i]) {
+            targetDensity[i] = d;
+          }
+        }
+      } else {
+        const brushedMask = new Uint8Array(totalPixels);
+        let touchesOuterEdge = false;
+        for (let i = 0; i < totalPixels; i++) {
+          if (brushStrength[i] >= 0.25 && visA[i] > 12) {
+            brushedMask[i] = 1;
+            if ((artworkEdgeDist && artworkEdgeDist[i] < maxEdgePx * 0.92) || visA[i] < 240) {
+              touchesOuterEdge = true;
+            }
+          }
+        }
+        const brushDist = !touchesOuterEdge
+          ? computeDistanceField(brushedMask, w, h, maxEdgePx)
+          : null;
+        for (let i = 0; i < totalPixels; i++) {
+          if (brushedMask[i] === 0) continue;
+          const edgeT = touchesOuterEdge
+            ? Math.min(
+                artworkEdgeDist ? artworkEdgeDist[i] / maxEdgePx : 1,
+                visA[i] / 255
+              )
+            : Math.min(1, (brushDist ? brushDist[i] : maxEdgePx) / maxEdgePx);
+          if (edgeT < 0.985) {
+            const d = 0.06 + 0.9 * Math.pow(edgeT, fadeExponent);
+            if (d < targetDensity[i]) targetDensity[i] = d;
+          }
+        }
+      }
+    }
+  }
+
+  let manualHalftonedPixels = 0;
+  for (let i = 0; i < totalPixels; i++) {
+    const td = targetDensity[i];
+    if (td > 1.0) continue;
+    if (noHalftoneMask && noHalftoneMask[i] === 1) continue;
+
+    const x = i % w;
+    const y = (i - x) / w;
+    const keepDot = sampleHalftoneInk(x, y, td, cellPx, cosA, sinA, settings.dotShape);
+    manualHalftonedPixels++;
+
+    const o = i * 4;
+    for (let li = 0; li < layersList.length; li++) {
+      const layerDef = layersList[li];
+      const prevA = layerDef.data[o + 3];
+      if (prevA === 0) continue;
+
+      if (!keepDot) {
+        if (prevA >= 128) layerDef.inkPixels = Math.max(0, layerDef.inkPixels - 1);
+        layerDef.data[o + 3] = 0;
+        layerDef.hasHalftone = true;
+      } else if (settings.hardAlphaDTF || prevA < 245) {
+        if (prevA < 128) layerDef.inkPixels++;
+        layerDef.data[o + 3] = 255;
+      }
+    }
+  }
+
+  return manualHalftonedPixels;
+}
+
 /**
  * Core DTF Transfer Renderer.
  * Runs cleanly at interactive preview resolution (~1400px wide) OR at full 300 DPI
@@ -681,6 +949,7 @@ export async function renderDtfTransfer(params: {
   layerOverrides?: Record<string, LayerOverride>;
   skipUnderbase?: boolean;
   extraNoHalftoneStrokes?: EraserStroke[];
+  extraManualHalftoneRules?: ManualHalftoneRule[];
 }): Promise<DtfRenderResult> {
   const {
     design,
@@ -692,6 +961,7 @@ export async function renderDtfTransfer(params: {
     layerOverrides = {},
     skipUnderbase = false,
     extraNoHalftoneStrokes,
+    extraManualHalftoneRules,
   } = params;
 
   const widthInches =
@@ -1742,6 +2012,26 @@ export async function renderDtfTransfer(params: {
 
     if (needKeyline) layersList.push(layerOuterKeyline);
     layersList.push(layerWhiteHighlights, layerMidtoneHalftone, layerDarkHalftone, layerLinework);
+  }
+
+  // Apply user-authored Add Halftone rules (color pick or brushed region) on top of separated layers
+  const combinedManualHalftones = [
+    ...(design.manualHalftoneRules ?? []),
+    ...(extraManualHalftoneRules ?? []),
+  ];
+  if (combinedManualHalftones.length > 0) {
+    halftonedDarkPixels += applyManualHalftoneRulesToLayers({
+      layersList,
+      src,
+      w,
+      h,
+      rules: combinedManualHalftones,
+      noHalftoneMask,
+      settings,
+      cellPx,
+      cosA,
+      sinA,
+    });
   }
 
   // Convert each internal layer to its own transparent HTMLCanvasElement

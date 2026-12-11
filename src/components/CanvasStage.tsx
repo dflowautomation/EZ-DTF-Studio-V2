@@ -178,15 +178,20 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const dragModeRef = useRef<
     | null
     | {
-        type: 'eraser';
-        baseStrokes: PrepInteractiveState['eraserStrokes'];
-        activeStroke: PrepInteractiveState['eraserStrokes'][number];
-      }
+      type: 'eraser';
+      baseStrokes: PrepInteractiveState['eraserStrokes'];
+      activeStroke: PrepInteractiveState['eraserStrokes'][number];
+    }
     | {
-        type: 'recolor';
-        baseStrokes: PrepInteractiveState['recolorStrokes'];
-        activeStroke: PrepInteractiveState['recolorStrokes'][number];
-      }
+      type: 'add-halftone';
+      baseStrokes: PrepInteractiveState['addHalftoneStrokes'];
+      activeStroke: PrepInteractiveState['addHalftoneStrokes'][number];
+    }
+    | {
+      type: 'recolor';
+      baseStrokes: PrepInteractiveState['recolorStrokes'];
+      activeStroke: PrepInteractiveState['recolorStrokes'][number];
+    }
     | { type: 'select-box'; startX: number; startY: number; shape: 'rectangle' | 'circle' }
     | { type: 'select-lasso'; points: Array<{ x: number; y: number }> }
     | { type: 'stray-eraser'; toggledIds: Set<number> }
@@ -281,10 +286,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     prepInteractive.activeTool && prepInteractive.previewCanvas && !prepInteractive.compareOriginal
       ? prepInteractive.previewCanvas
       : prepInteractive.activeTool === 'bg-remove' && !prepInteractive.compareOriginal && rawSourceCanvas
-      ? rawSourceCanvas
-      : prepInteractive.activeTool && prepInteractive.compareOriginal && prepBaseCanvas
-      ? prepBaseCanvas
-      : baseDisplayCanvas;
+        ? rawSourceCanvas
+        : prepInteractive.activeTool && prepInteractive.compareOriginal && prepBaseCanvas
+          ? prepBaseCanvas
+          : baseDisplayCanvas;
 
   const afterCanvas = beforeAfterCompare
     ? prepInteractive.activeTool && prepInteractive.previewCanvas
@@ -295,8 +300,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const beforeCanvas = hasCommittedPrepEdits && initialSourceCanvas
     ? initialSourceCanvas
     : activeResult?.croppedOriginalCanvas && prepInteractive.activeTool !== 'bg-remove'
-    ? activeResult.croppedOriginalCanvas
-    : initialSourceCanvas ?? rawSourceCanvas ?? activeResult?.croppedOriginalCanvas ?? null;
+      ? activeResult.croppedOriginalCanvas
+      : initialSourceCanvas ?? rawSourceCanvas ?? activeResult?.croppedOriginalCanvas ?? null;
 
   const showSplitCompare =
     beforeAfterCompare && Boolean(afterCanvas) && Boolean(beforeCanvas);
@@ -412,12 +417,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     if (!el || !prepInteractive.activeTool) return;
     const pt = getNormCoords(e, el);
 
-    // 1. Click color picker (Remove By Color / Recolor Eyedropper / Recolor By Click)
+    // 1. Click color picker (Remove By Color / Recolor Eyedropper / Recolor By Click / Add Halftone)
     if (prepInteractive.clickPickPurpose !== 'none') {
       const sampleTarget =
         prepInteractive.clickPickPurpose === 'bg-color' && rawSourceCanvas
           ? rawSourceCanvas
-          : prepBaseCanvas ?? getSourceForMode(activeResult, surfaceMode);
+          : prepInteractive.clickPickPurpose === 'halftone-color'
+            ? baseDisplayCanvas ?? prepBaseCanvas
+            : prepBaseCanvas ?? getSourceForMode(activeResult, surfaceMode);
       const rgb = samplePixelRgb(sampleTarget, pt.x, pt.y) ?? [255, 255, 255];
       onPickCanvasColor({
         hex: rgbToHex(rgb[0], rgb[1], rgb[2]),
@@ -438,6 +445,20 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       const baseStrokes = prepInteractive.eraserStrokes;
       dragModeRef.current = { type: 'eraser', baseStrokes, activeStroke: newStroke };
       onPatchPrepInteractive({ eraserStrokes: [...baseStrokes, newStroke] });
+      return;
+    }
+
+    // 2b. Add Halftone brush drawing
+    if (prepInteractive.addHalftoneBrushActive) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const newStroke: PrepInteractiveState['addHalftoneStrokes'][number] = {
+        points: [pt],
+        sizePx: prepInteractive.addHalftoneBrushSizePx,
+        brushType: prepInteractive.addHalftoneBrushType,
+      };
+      const baseStrokes = prepInteractive.addHalftoneStrokes;
+      dragModeRef.current = { type: 'add-halftone', baseStrokes, activeStroke: newStroke };
+      onPatchPrepInteractive({ addHalftoneStrokes: [...baseStrokes, newStroke] });
       return;
     }
 
@@ -604,6 +625,17 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       drag.activeStroke.points.push(pt);
       scheduleMovePatch({
         eraserStrokes: [
+          ...drag.baseStrokes,
+          { ...drag.activeStroke, points: [...drag.activeStroke.points] },
+        ],
+      });
+      return;
+    }
+
+    if (drag.type === 'add-halftone') {
+      drag.activeStroke.points.push(pt);
+      scheduleMovePatch({
+        addHalftoneStrokes: [
           ...drag.baseStrokes,
           { ...drag.activeStroke, points: [...drag.activeStroke.points] },
         ],
@@ -825,11 +857,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 type="button"
                 data-tooltip={m.tip}
                 onClick={() => onChangeSurfaceMode(m.id)}
-                className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${
-                  compareSurface === m.id
+                className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${compareSurface === m.id
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                  }`}
               >
                 {m.label}
               </button>
@@ -960,11 +991,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 type="button"
                 data-tooltip="Inspect halftone dots prepared for white shirts"
                 onClick={() => setLoupeVariation('white')}
-                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${
-                  loupeVariation === 'white'
+                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${loupeVariation === 'white'
                     ? 'bg-[#2563EB] text-white font-medium'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                  }`}
               >
                 White Shirt
               </button>
@@ -972,11 +1002,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 type="button"
                 data-tooltip="Inspect halftone dots prepared for black shirts"
                 onClick={() => setLoupeVariation('black')}
-                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${
-                  loupeVariation === 'black'
+                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${loupeVariation === 'black'
                     ? 'bg-[#2563EB] text-white font-medium'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                  }`}
               >
                 Black Shirt
               </button>
@@ -987,11 +1016,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 type="button"
                 data-tooltip="Show dots over simulated shirt fabric"
                 onClick={() => setLoupeSurface('garment')}
-                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${
-                  loupeSurface === 'garment'
+                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${loupeSurface === 'garment'
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                  }`}
               >
                 Fabric
               </button>
@@ -999,11 +1027,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 type="button"
                 data-tooltip="Show dots over a transparency checkerboard grid"
                 onClick={() => setLoupeSurface('transparency')}
-                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${
-                  loupeSurface === 'transparency'
+                className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${loupeSurface === 'transparency'
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                  }`}
               >
                 Transparency
               </button>
@@ -1016,11 +1043,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                   type="button"
                   data-tooltip={`Magnify inspected region to ${z}× zoom`}
                   onClick={() => setLoupeZoom(z)}
-                  className={`px-2 py-1 rounded text-xs font-mono-tabular cursor-pointer ${
-                    loupeZoom === z
+                  className={`px-2 py-1 rounded text-xs font-mono-tabular cursor-pointer ${loupeZoom === z
                       ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
+                    }`}
                 >
                   {z}×
                 </button>
@@ -1133,27 +1159,30 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
   const hasActiveCanvasPointerTool = Boolean(
     prepInteractive.activeTool &&
-      (prepInteractive.clickPickPurpose !== 'none' ||
-        prepInteractive.eraserActive ||
-        prepInteractive.recolorBrushActive ||
-        prepInteractive.cropActive ||
-        isSelectionToolActive ||
-        prepInteractive.activeTool === 'stray-pixels' ||
-        prepInteractive.activeTool === 'add-mark')
+    (prepInteractive.clickPickPurpose !== 'none' ||
+      prepInteractive.eraserActive ||
+      prepInteractive.addHalftoneBrushActive ||
+      prepInteractive.recolorBrushActive ||
+      prepInteractive.cropActive ||
+      isSelectionToolActive ||
+      prepInteractive.activeTool === 'stray-pixels' ||
+      prepInteractive.activeTool === 'add-mark')
   );
 
   const activeCursorClass =
     loupeEnabled
       ? 'cursor-none'
       : prepInteractive.clickPickPurpose !== 'none'
-      ? 'cursor-crosshair'
-      : prepInteractive.eraserActive || prepInteractive.recolorBrushActive
-      ? 'cursor-crosshair'
-      : isSelectionToolActive
-      ? prepInteractive.activeTool === 'move-element' && prepInteractive.selectionRegion
-        ? 'cursor-move'
-        : 'cursor-crosshair'
-      : 'cursor-default';
+        ? 'cursor-crosshair'
+        : prepInteractive.eraserActive ||
+          prepInteractive.addHalftoneBrushActive ||
+          prepInteractive.recolorBrushActive
+          ? 'cursor-crosshair'
+          : isSelectionToolActive
+            ? prepInteractive.activeTool === 'move-element' && prepInteractive.selectionRegion
+              ? 'cursor-move'
+              : 'cursor-crosshair'
+            : 'cursor-default';
 
   return (
     <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 overflow-y-auto lg:overflow-hidden">
@@ -1189,11 +1218,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               type="button"
               data-tooltip={mode.tip}
               onClick={() => onChangeSurfaceMode(mode.id)}
-              className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${
-                surfaceMode === mode.id
+              className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${surfaceMode === mode.id
                   ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
+                }`}
             >
               {mode.label}
             </button>
@@ -1212,11 +1240,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                     : `Zoom proof canvas to ${z.label} magnification`
                 }
                 onClick={() => setZoom(z.value)}
-                className={`px-2 py-1 rounded text-xs font-mono-tabular transition-colors whitespace-nowrap cursor-pointer ${
-                  zoom === z.value
+                className={`px-2 py-1 rounded text-xs font-mono-tabular transition-colors whitespace-nowrap cursor-pointer ${zoom === z.value
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                  }`}
               >
                 {z.label}
               </button>
@@ -1237,11 +1264,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               }
               setLoupeEnabled(next);
             }}
-            className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-              loupeEnabled
+            className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${loupeEnabled
                 ? 'bg-[#2563EB] border-[#2563EB] text-white'
                 : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
+              }`}
           >
             <Search className="w-3.5 h-3.5" />
             <span>Loupe</span>
@@ -1274,46 +1300,44 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       {/* Main Inspection Viewport */}
       <div className="flex-1 min-h-0 overflow-auto flex p-3 sm:p-6 relative">
         <div
-          className={`relative m-auto rounded-xl border border-[var(--border-strong)] overflow-hidden transition-colors duration-200 flex items-center justify-center ${
-            zoom === 1
+          className={`relative m-auto rounded-xl border border-[var(--border-strong)] overflow-hidden transition-colors duration-200 flex items-center justify-center ${zoom === 1
               ? 'w-full max-w-[760px] min-h-[260px] sm:min-h-[360px] lg:min-h-[460px] px-3 pt-12 pb-5 sm:px-9 sm:pt-11 sm:pb-9'
               : 'px-9 pt-11 pb-9'
-          } ${proofBedBgClass}`}
+            } ${proofBedBgClass}`}
           style={{
             ...proofBedBgStyle,
             ...(zoom === 1
               ? {}
               : {
-                  minWidth: `${Math.round(720 * zoom)}px`,
-                  minHeight: `${Math.round(500 * zoom)}px`,
-                }),
+                minWidth: `${Math.round(720 * zoom)}px`,
+                minHeight: `${Math.round(500 * zoom)}px`,
+              }),
           }}
         >
           {/* Subtle Print Dimension Ruler Header inside Proof Bed */}
           {activeResult && (
             <div
-              className={`absolute top-2.5 left-3 right-3 sm:top-3 sm:left-4 sm:right-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10px] sm:text-[11px] font-mono-tabular pointer-events-none select-none ${
-                isLightProofBg ? 'text-neutral-700' : 'text-neutral-300'
-              }`}
+              className={`absolute top-2.5 left-3 right-3 sm:top-3 sm:left-4 sm:right-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10px] sm:text-[11px] font-mono-tabular pointer-events-none select-none ${isLightProofBg ? 'text-neutral-700' : 'text-neutral-300'
+                }`}
             >
               <span className="truncate">
                 {showSplitCompare
                   ? 'Before / After Compare'
                   : prepInteractive.activeTool
-                  ? prepInteractive.compareOriginal
-                    ? 'Comparing Original Artwork'
-                    : 'Live Prep Tool Preview'
-                  : variation === 'white'
-                  ? 'White Shirt Transfer'
-                  : 'Black Shirt Transfer'}{' '}
+                    ? prepInteractive.compareOriginal
+                      ? 'Comparing Original Artwork'
+                      : 'Live Prep Tool Preview'
+                    : variation === 'white'
+                      ? 'White Shirt Transfer'
+                      : 'Black Shirt Transfer'}{' '}
                 ·{' '}
                 {surfaceMode === 'underbase'
                   ? 'White Underbase Coverage'
                   : surfaceMode === 'transparency'
-                  ? 'Alpha Transparency Proof'
-                  : surfaceMode === 'original'
-                  ? 'Original Uploaded Source'
-                  : 'Cotton Garment Proof'}
+                    ? 'Alpha Transparency Proof'
+                    : surfaceMode === 'original'
+                      ? 'Original Uploaded Source'
+                      : 'Cotton Garment Proof'}
               </span>
               <span className="whitespace-nowrap">
                 {formatLength(activeResult.metrics.widthInches, unit)} W ×{' '}
@@ -1336,8 +1360,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 ? zoom === 1
                   ? undefined
                   : {
-                      width: `${Math.round(Math.min(640, displayCanvas.width) * zoom)}px`,
-                    }
+                    width: `${Math.round(Math.min(640, displayCanvas.width) * zoom)}px`,
+                  }
                 : undefined
             }
           >
@@ -1355,9 +1379,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                   <div
                     ref={compareContainerRef}
                     onPointerDown={!hasActiveCanvasPointerTool ? startCompareDrag : undefined}
-                    className={`relative inline-block max-w-full ${
-                      !hasActiveCanvasPointerTool ? 'cursor-ew-resize' : ''
-                    }`}
+                    className={`relative inline-block max-w-full ${!hasActiveCanvasPointerTool ? 'cursor-ew-resize' : ''
+                      }`}
                   >
                     {/* After (Processed / Worked Artwork) — clipped to the right of the divider */}
                     <div
@@ -1379,24 +1402,21 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                       <CanvasMirror
                         source={beforeCanvas}
                         pixelated={zoom >= 2.5}
-                        className={`w-full h-full block ${
-                          sameAspect ? 'object-fill' : 'object-contain'
-                        }`}
+                        className={`w-full h-full block ${sameAspect ? 'object-fill' : 'object-contain'
+                          }`}
                       />
                     </div>
 
                     {/* Before / After Corner Badges */}
                     <span
-                      className={`pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-semibold tracking-wide text-white shadow transition-opacity ${
-                        compareSplitPct <= 14 ? 'opacity-0' : 'opacity-100'
-                      }`}
+                      className={`pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-semibold tracking-wide text-white shadow transition-opacity ${compareSplitPct <= 14 ? 'opacity-0' : 'opacity-100'
+                        }`}
                     >
                       Before
                     </span>
                     <span
-                      className={`pointer-events-none absolute top-2 right-2 px-2 py-0.5 rounded bg-[#2563EB]/90 border border-white/20 text-[10px] font-semibold tracking-wide text-white shadow transition-opacity ${
-                        compareSplitPct >= 86 ? 'opacity-0' : 'opacity-100'
-                      }`}
+                      className={`pointer-events-none absolute top-2 right-2 px-2 py-0.5 rounded bg-[#2563EB]/90 border border-white/20 text-[10px] font-semibold tracking-wide text-white shadow transition-opacity ${compareSplitPct >= 86 ? 'opacity-0' : 'opacity-100'
+                        }`}
                     >
                       After
                     </span>
@@ -1501,15 +1521,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                           orig: { ...prepInteractive.cropRect },
                         };
                       }}
-                      className={`absolute w-3.5 h-3.5 bg-white border-2 border-[#2563EB] rounded-xs ${
-                        corner === 'nw'
+                      className={`absolute w-3.5 h-3.5 bg-white border-2 border-[#2563EB] rounded-xs ${corner === 'nw'
                           ? '-top-2 -left-2 cursor-nwse-resize'
                           : corner === 'ne'
-                          ? '-top-2 -right-2 cursor-nesw-resize'
-                          : corner === 'sw'
-                          ? '-bottom-2 -left-2 cursor-nesw-resize'
-                          : '-bottom-2 -right-2 cursor-nwse-resize'
-                      }`}
+                            ? '-top-2 -right-2 cursor-nesw-resize'
+                            : corner === 'sw'
+                              ? '-bottom-2 -left-2 cursor-nesw-resize'
+                              : '-bottom-2 -right-2 cursor-nwse-resize'
+                        }`}
                     />
                   ))}
                 </div>
@@ -1583,18 +1602,16 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                       points={prepInteractive.selectionRegion.points
                         .map(
                           (p) =>
-                            `${
-                              (p.x +
-                                (prepInteractive.activeTool === 'move-element'
-                                  ? prepInteractive.moveOffset.dx
-                                  : 0)) *
-                              100
-                            },${
-                              (p.y +
-                                (prepInteractive.activeTool === 'move-element'
-                                  ? prepInteractive.moveOffset.dy
-                                  : 0)) *
-                              100
+                            `${(p.x +
+                              (prepInteractive.activeTool === 'move-element'
+                                ? prepInteractive.moveOffset.dx
+                                : 0)) *
+                            100
+                            },${(p.y +
+                              (prepInteractive.activeTool === 'move-element'
+                                ? prepInteractive.moveOffset.dy
+                                : 0)) *
+                            100
                             }`
                         )
                         .join(' ')}
@@ -1718,11 +1735,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                       baseMarks: prepInteractive.marks,
                     };
                   }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 cursor-move flex items-center justify-center ${
-                    mark.id === prepInteractive.selectedMarkId
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 cursor-move flex items-center justify-center ${mark.id === prepInteractive.selectedMarkId
                       ? 'border-[#38BDF8] bg-[#38BDF8]/20'
                       : 'border-white/50 bg-black/20 hover:border-[#38BDF8]'
-                  }`}
+                    }`}
                   style={{
                     left: `${mark.x * 100}%`,
                     top: `${mark.y * 100}%`,
@@ -1730,18 +1746,26 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 />
               ))}
 
-            {/* OVERLAY 5: Live Brush Ring for Eraser / Recolor */}
-            {(prepInteractive.eraserActive || prepInteractive.recolorBrushActive) &&
+            {/* OVERLAY 5: Live Brush Ring for Eraser / Add Halftone / Recolor */}
+            {(prepInteractive.eraserActive ||
+              prepInteractive.addHalftoneBrushActive ||
+              prepInteractive.recolorBrushActive) &&
               hoverNorm &&
               (() => {
                 const rawSizePx = prepInteractive.eraserActive
                   ? prepInteractive.eraserSizePx
-                  : prepInteractive.recolorBrushSizePx;
+                  : prepInteractive.addHalftoneBrushActive
+                    ? prepInteractive.addHalftoneBrushSizePx
+                    : prepInteractive.recolorBrushSizePx;
                 const frameEl = artFrameRef.current;
                 const frameMax = frameEl
                   ? Math.max(frameEl.clientWidth, frameEl.clientHeight)
                   : 600;
                 const ringPx = Math.max(8, (rawSizePx / 600) * frameMax);
+                const isSquare =
+                  (prepInteractive.eraserActive && prepInteractive.eraserBrushType === 'square') ||
+                  (prepInteractive.addHalftoneBrushActive &&
+                    prepInteractive.addHalftoneBrushType === 'square');
                 return (
                   <div
                     className="absolute pointer-events-none border-2 border-[#38BDF8] bg-[#38BDF8]/10 -translate-x-1/2 -translate-y-1/2"
@@ -1750,10 +1774,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                       top: `${hoverNorm.y * 100}%`,
                       width: `${ringPx}px`,
                       height: `${ringPx}px`,
-                      borderRadius:
-                        prepInteractive.eraserActive && prepInteractive.eraserBrushType === 'square'
-                          ? '2px'
-                          : '9999px',
+                      borderRadius: isSquare ? '2px' : '9999px',
                     }}
                   />
                 );
