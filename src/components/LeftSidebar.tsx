@@ -180,11 +180,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     else onFlattenToColor(null);
   };
 
-  const isAiToolActive =
-    activePrepTool === 'ai-upscale' ||
-    activePrepTool === 'ai-edit' ||
-    activePrepTool === 'ai-vector';
-
   const isExtraSubToolActive =
     activePrepTool === 'extra-menu' ||
     activePrepTool === 'sat-contrast' ||
@@ -197,8 +192,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     activePrepTool === 'effects' ||
     activePrepTool === 'add-mark' ||
     activePrepTool === 'move-element';
-
-  const isArtworkPrepToolActive = Boolean(activePrepTool) && !isAiToolActive;
 
   return (
     <aside className="w-[min(320px,88vw)] lg:w-[288px] xl:w-[312px] h-full shrink-0 bg-[var(--bg-panel)] border-r border-[var(--border-subtle)] flex flex-col overflow-y-auto">
@@ -289,11 +282,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               return (
                 <div
                   key={design.id}
-                  className={`w-full rounded-lg border transition-colors flex items-center gap-1 ${
-                    selected
+                  className={`w-full rounded-lg border transition-colors flex items-center gap-1 ${selected
                       ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
                       : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
-                  }`}
+                    }`}
                 >
                   <button
                     type="button"
@@ -317,8 +309,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         {design.kind === 'typographic-graphic'
                           ? 'Graphic · Auto Halftone'
                           : design.kind === 'full-color'
-                          ? 'Full-Color · Auto Halftone'
-                          : 'Shaded · 45° Halftone'}
+                            ? 'Full-Color · Auto Halftone'
+                            : 'Shaded · 45° Halftone'}
                       </div>
                     </div>
                   </button>
@@ -367,56 +359,63 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           disabled={!activeDesign}
           onClick={() => onOpenPrepTool('ai-upscale')}
           data-tooltip="Upscale artwork resolution for crisp 300 DPI DTF prints"
-          className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${
-            activePrepTool === 'ai-upscale'
+          className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${activePrepTool === 'ai-upscale'
               ? 'bg-[#2563EB] border-[#3B82F6] text-white'
               : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
-          }`}
+            }`}
         >
           <span className="inline-flex items-center gap-2">
             <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
             <span>AI Upscale</span>
           </span>
-          <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+          <ChevronRight
+            className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-upscale' ? 'opacity-90 rotate-90' : 'opacity-60'
+              }`}
+          />
         </button>
+        {activePrepTool === 'ai-upscale' && activeToolPanel}
 
         <button
           type="button"
           disabled={!activeDesign}
           onClick={() => onOpenPrepTool('ai-edit')}
           data-tooltip="Edit the full design or a masked region using a text prompt and reference images"
-          className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${
-            activePrepTool === 'ai-edit'
+          className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${activePrepTool === 'ai-edit'
               ? 'bg-[#2563EB] border-[#3B82F6] text-white'
               : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
-          }`}
+            }`}
         >
           <span className="inline-flex items-center gap-2">
             <Wand2 className="w-3.5 h-3.5 text-violet-400" />
             <span>AI Image Edit</span>
           </span>
-          <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+          <ChevronRight
+            className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-edit' ? 'opacity-90 rotate-90' : 'opacity-60'
+              }`}
+          />
         </button>
+        {activePrepTool === 'ai-edit' && activeToolPanel}
 
         <button
           type="button"
           disabled={!activeDesign}
           onClick={() => onOpenPrepTool('ai-vector')}
           data-tooltip="Convert the design or a selected region into crisp layered vector artwork"
-          className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${
-            activePrepTool === 'ai-vector'
+          className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${activePrepTool === 'ai-vector'
               ? 'bg-[#2563EB] border-[#3B82F6] text-white'
               : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
-          }`}
+            }`}
         >
           <span className="inline-flex items-center gap-2">
             <PenTool className="w-3.5 h-3.5 text-cyan-400" />
             <span>AI Vector</span>
           </span>
-          <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+          <ChevronRight
+            className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-vector' ? 'opacity-90 rotate-90' : 'opacity-60'
+              }`}
+          />
         </button>
-
-        {isAiToolActive && activeToolPanel}
+        {activePrepTool === 'ai-vector' && activeToolPanel}
       </section>
 
       {/* Section 3: Background Preview + Semi-Transparent + Flatten */}
@@ -447,13 +446,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   aria-label={sw.label}
                   data-tooltip={`Set studio canvas background to ${sw.label.toLowerCase()}`}
                   onClick={() => onChangeCanvasBg(sw.id)}
-                  className={`h-8 rounded-md border transition-all cursor-pointer ${
-                    sw.id === 'transparency' ? 'bg-transparency-grid' : ''
-                  } ${
-                    selected
+                  className={`h-8 rounded-md border transition-all cursor-pointer ${sw.id === 'transparency' ? 'bg-transparency-grid' : ''
+                    } ${selected
                       ? 'ring-2 ring-[#38BDF8] border-[#38BDF8] scale-[1.03]'
                       : 'border-[var(--border-strong)] hover:border-[#3B82F6]/70'
-                  }`}
+                    }`}
                   style={sw.hex ? { backgroundColor: sw.hex } : undefined}
                 />
               );
@@ -465,11 +462,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               aria-label="Custom background preview color"
               data-tooltip="Pick any custom background color to test design contrast"
               onClick={() => bgColorPickerRef.current?.click()}
-              className={`h-8 rounded-md border transition-all cursor-pointer ${
-                canvasBgPreset === 'custom'
+              className={`h-8 rounded-md border transition-all cursor-pointer ${canvasBgPreset === 'custom'
                   ? 'ring-2 ring-[#38BDF8] border-[#38BDF8] scale-[1.03]'
                   : 'border-[var(--border-strong)] hover:border-[#3B82F6]/70'
-              }`}
+                }`}
               style={{
                 background:
                   canvasBgPreset === 'custom'
@@ -530,22 +526,20 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 aria-label="Flatten onto white"
                 data-tooltip="Select white as the flatten background color"
                 onClick={() => setFlattenChoice('white')}
-                className={`w-6 h-6 rounded border cursor-pointer bg-white ${
-                  flattenChoice === 'white'
+                className={`w-6 h-6 rounded border cursor-pointer bg-white ${flattenChoice === 'white'
                     ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
                     : 'border-neutral-400/60'
-                }`}
+                  }`}
               />
               <button
                 type="button"
                 aria-label="Flatten onto black"
                 data-tooltip="Select black as the flatten background color"
                 onClick={() => setFlattenChoice('black')}
-                className={`w-6 h-6 rounded border cursor-pointer bg-black ${
-                  flattenChoice === 'black'
+                className={`w-6 h-6 rounded border cursor-pointer bg-black ${flattenChoice === 'black'
                     ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
                     : 'border-neutral-500/70'
-                }`}
+                  }`}
               />
               <button
                 type="button"
@@ -555,11 +549,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   setFlattenChoice('custom');
                   flattenColorPickerRef.current?.click();
                 }}
-                className={`w-6 h-6 rounded border cursor-pointer ${
-                  flattenChoice === 'custom'
+                className={`w-6 h-6 rounded border cursor-pointer ${flattenChoice === 'custom'
                     ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
                     : 'border-[var(--border-strong)]'
-                }`}
+                  }`}
                 style={{
                   background:
                     flattenChoice === 'custom'
@@ -583,11 +576,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 aria-label="Keep transparent (no flatten)"
                 data-tooltip="Keep transparency without adding a solid backing color"
                 onClick={() => setFlattenChoice('none')}
-                className={`w-6 h-6 rounded border cursor-pointer bg-transparency-grid ${
-                  flattenChoice === 'none'
+                className={`w-6 h-6 rounded border cursor-pointer bg-transparency-grid ${flattenChoice === 'none'
                     ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
                     : 'border-[var(--border-strong)]'
-                }`}
+                  }`}
               />
             </div>
 
@@ -652,28 +644,30 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         ).map((item) => {
           const Icon = item.icon;
           return (
-            <button
-              key={item.id}
-              type="button"
-              disabled={!activeDesign}
-              onClick={() => onOpenPrepTool(item.id)}
-              data-tooltip={item.tip}
-              className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${
-                item.active
-                  ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-                  : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--border-hover)]'
-              }`}
-            >
-              <span className="inline-flex items-center gap-2">
-                <Icon className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                <span>{item.label}</span>
-              </span>
-              <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-            </button>
+            <React.Fragment key={item.id}>
+              <button
+                type="button"
+                disabled={!activeDesign}
+                onClick={() => onOpenPrepTool(item.id)}
+                data-tooltip={item.tip}
+                className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${item.active
+                    ? 'bg-[#2563EB] border-[#3B82F6] text-white'
+                    : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--border-hover)]'
+                  }`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Icon className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                  <span>{item.label}</span>
+                </span>
+                <ChevronRight
+                  className={`w-3.5 h-3.5 transition-transform ${item.active ? 'opacity-90 rotate-90' : 'opacity-60'
+                    }`}
+                />
+              </button>
+              {item.active && activeToolPanel}
+            </React.Fragment>
           );
         })}
-
-        {isArtworkPrepToolActive && activeToolPanel}
       </section>
 
       {/* Section 5: Garment Variation */}
@@ -690,11 +684,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             type="button"
             onClick={() => onChangeVariation('white')}
             data-tooltip="Optimize separation and knockout for light garments"
-            className={`py-2 px-3 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
-              variation === 'white'
+            className={`py-2 px-3 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${variation === 'white'
                 ? 'bg-[#2563EB] text-white'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            }`}
+              }`}
           >
             <span
               className="w-3 h-3 rounded-sm bg-[#F4F5F7] border border-neutral-400/60 shrink-0"
@@ -706,11 +699,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             type="button"
             onClick={() => onChangeVariation('black')}
             data-tooltip="Optimize ink contrast and halftone knockout for dark garments"
-            className={`py-2 px-3 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
-              variation === 'black'
+            className={`py-2 px-3 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${variation === 'black'
                 ? 'bg-[#2563EB] text-white'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            }`}
+              }`}
           >
             <span
               className="w-3 h-3 rounded-sm bg-[#121418] border border-neutral-500/70 shrink-0"
@@ -745,11 +737,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     type="button"
                     data-tooltip={`Use ${profile.label} automatic color & halftone separation`}
                     onClick={() => onChangeDesignKind(profile.id)}
-                    className={`py-1.5 px-2 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                      active
+                    className={`py-1.5 px-2 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${active
                         ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
+                      }`}
                   >
                     {profile.label}
                   </button>
@@ -800,11 +791,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       blackShirtKeyline: opt.id === 'vivid-royal',
                     })
                   }
-                  className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${
-                    active
+                  className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${active
                       ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
                       : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between text-xs font-medium">
                     <span>{opt.label}</span>
@@ -858,11 +848,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   type="button"
                   data-tooltip={`Use ${opt.label} separation on dark shirts`}
                   onClick={() => onChangeSettings({ blackShirtIllustrationStyle: opt.id })}
-                  className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${
-                    active
+                  className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${active
                       ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
                       : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between text-xs font-medium">
                     <span>{opt.label}</span>
@@ -921,11 +910,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       blackShirtKeyline: opt.id === 'vivid-lift',
                     })
                   }
-                  className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${
-                    active
+                  className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${active
                       ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
                       : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between text-xs font-medium">
                     <span>{opt.label}</span>
@@ -999,11 +987,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           : 'Use wider boxy oversized-fit garment proportions and print widths'
                       }
                       onClick={() => onChangeGarmentFit(opt.id)}
-                      className={`py-1.5 px-2 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${
-                        selected
+                      className={`py-1.5 px-2 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${selected
                           ? 'bg-[#2563EB] text-white font-medium'
                           : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                      }`}
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -1030,11 +1017,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         type="button"
                         data-tooltip={`Set size ${sz} (${formatCompactLength(spec.printWidthInches, unit)} recommended print width)`}
                         onClick={() => onChangeGarmentSize(sz)}
-                        className={`py-1.5 px-1 rounded-md border text-center transition-colors cursor-pointer ${
-                          selected
+                        className={`py-1.5 px-1 rounded-md border text-center transition-colors cursor-pointer ${selected
                             ? 'bg-[var(--bg-selected)] border-[#3B82F6] text-[var(--text-primary)]'
                             : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
-                        }`}
+                          }`}
                       >
                         <div className="text-xs font-semibold leading-tight">{sz}</div>
                         <div className="text-[10px] font-mono-tabular text-[var(--text-muted)] mt-0.5">
@@ -1054,11 +1040,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         type="button"
                         data-tooltip={`Set size ${sz} (${formatCompactLength(spec.printWidthInches, unit)} recommended print width)`}
                         onClick={() => onChangeGarmentSize(sz)}
-                        className={`py-1.5 px-1 rounded-md border text-center transition-colors cursor-pointer ${
-                          selected
+                        className={`py-1.5 px-1 rounded-md border text-center transition-colors cursor-pointer ${selected
                             ? 'bg-[var(--bg-selected)] border-[#3B82F6] text-[var(--text-primary)]'
                             : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
-                        }`}
+                          }`}
                       >
                         <div className="text-xs font-semibold leading-tight">{sz}</div>
                         <div className="text-[10px] font-mono-tabular text-[var(--text-muted)] mt-0.5">
@@ -1086,13 +1071,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <div className="grid grid-cols-2 gap-1.5">
               {(activeApparelLabel === 'Cap'
                 ? [
-                    { label: 'Cap Front', width: 4.25 },
-                    { label: 'Cap Side', width: 2.5 },
-                  ]
+                  { label: 'Cap Front', width: 4.25 },
+                  { label: 'Cap Side', width: 2.5 },
+                ]
                 : [
-                    { label: 'Beanie Cuff', width: 3.5 },
-                    { label: 'Beanie Crown', width: 4.5 },
-                  ]
+                  { label: 'Beanie Cuff', width: 3.5 },
+                  { label: 'Beanie Crown', width: 4.5 },
+                ]
               ).map((preset) => {
                 const isActive = Math.abs(widthInches - preset.width) < 0.05;
                 return (
@@ -1101,11 +1086,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     type="button"
                     data-tooltip={`Set print width to ${formatCompactLength(preset.width, unit)} for ${preset.label.toLowerCase()}`}
                     onClick={() => onChangeWidthInches(preset.width)}
-                    className={`px-2.5 py-1.5 rounded-md border text-left transition-colors cursor-pointer ${
-                      isActive
+                    className={`px-2.5 py-1.5 rounded-md border text-left transition-colors cursor-pointer ${isActive
                         ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
                         : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
-                    }`}
+                      }`}
                   >
                     <div className="text-[11px] font-medium whitespace-nowrap">{preset.label}</div>
                     <div className="text-[10px] font-mono-tabular text-[var(--text-muted)]">
