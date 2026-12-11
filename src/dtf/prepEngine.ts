@@ -2036,3 +2036,53 @@ export function applyMoveElement(
   ctx.putImageData(baseImg, 0, 0);
   return out;
 }
+
+/**
+ * Composites a masked AI-edited canvas back onto the prepared base canvas so all unmasked
+ * pixels remain 100% verbatim while matching output resolution when upscaled/downscaled.
+ */
+export function compositeMaskedAiEdit(
+  baseCanvas: HTMLCanvasElement,
+  editedCanvas: HTMLCanvasElement,
+  mask: Uint8Array,
+  maskW: number,
+  maskH: number
+): HTMLCanvasElement {
+  const bw = Math.max(1, baseCanvas.width);
+  const bh = Math.max(1, baseCanvas.height);
+  const ew = Math.max(1, editedCanvas.width);
+  const eh = Math.max(1, editedCanvas.height);
+
+  const aspectDiff = Math.abs(bw / bh - ew / eh);
+  if (aspectDiff > 0.08) {
+    return cloneCanvas(editedCanvas);
+  }
+
+  const out = makeCanvas(ew, eh);
+  const octx = out.getContext('2d', { willReadFrequently: true })!;
+  octx.imageSmoothingEnabled = true;
+  octx.imageSmoothingQuality = 'high';
+  octx.drawImage(baseCanvas, 0, 0, ew, eh);
+
+  const outImg = octx.getImageData(0, 0, ew, eh);
+  const editCtx = editedCanvas.getContext('2d', { willReadFrequently: true });
+  if (!editCtx) return out;
+  const editData = editCtx.getImageData(0, 0, ew, eh).data;
+  const od = outImg.data;
+
+  for (let y = 0; y < eh; y++) {
+    const my = Math.min(maskH - 1, Math.floor((y / eh) * maskH));
+    for (let x = 0; x < ew; x++) {
+      const mx = Math.min(maskW - 1, Math.floor((x / ew) * maskW));
+      if (!mask[my * maskW + mx]) continue;
+      const o = (y * ew + x) * 4;
+      od[o] = editData[o];
+      od[o + 1] = editData[o + 1];
+      od[o + 2] = editData[o + 2];
+      od[o + 3] = editData[o + 3];
+    }
+  }
+
+  octx.putImageData(outImg, 0, 0);
+  return out;
+}

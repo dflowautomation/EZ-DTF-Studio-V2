@@ -14,6 +14,15 @@ import type { DesignSpecSummary } from './components/PrintSpecsView';
 import { RightInspector } from './components/RightInspector';
 import { SettingsMenu } from './components/SettingsMenu';
 import {
+  BYOK_KEYS_STORAGE_KEY,
+  BYOK_PREFS_STORAGE_KEY,
+  clearByokKeys,
+  isByokConfigured,
+  loadByokConfig,
+  saveByokConfig,
+  type ByokAiConfig,
+} from './dtf/byokSettings';
+import {
   classifyUploadedArtwork,
   evictSourceCacheUrl,
   loadCroppedSource,
@@ -164,6 +173,9 @@ export default function App() {
   const [initialSourceCanvas, setInitialSourceCanvas] = useState<HTMLCanvasElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [beforeAfterCompare, setBeforeAfterCompare] = useState<boolean>(false);
+  const [byokConfig, setByokConfig] = useState<ByokAiConfig>(() => loadByokConfig());
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [focusAiKeySignal, setFocusAiKeySignal] = useState<number>(0);
   const [lastPickedColor, setLastPickedColor] = useState<{
     hex: string;
     rgb: [number, number, number];
@@ -206,6 +218,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === BYOK_KEYS_STORAGE_KEY || e.key === BYOK_PREFS_STORAGE_KEY) {
+        setByokConfig(loadByokConfig());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
+    if (settingsOpen) return;
     if (!mobileDrawer && !prepInteractive.activeTool) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -218,7 +241,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileDrawer, prepInteractive.activeTool]);
+  }, [settingsOpen, mobileDrawer, prepInteractive.activeTool]);
 
   useEffect(() => {
     if (workspaceTab === 'specs') {
@@ -900,7 +923,7 @@ export default function App() {
                 sourceUrl: nextUrl,
                 kind: extra?.forceFullColor ? 'full-color' : d.kind,
                 preserveExactCanvas: true,
-                vectorSvg: extra?.vectorSvg ?? d.vectorSvg,
+                vectorSvg: extra?.vectorSvg,
                 noHalftoneStrokes: extra?.clearNoHalftone ? undefined : d.noHalftoneStrokes,
               }
               : d
@@ -1502,6 +1525,23 @@ export default function App() {
       },
     ];
 
+  const byokConfigured = isByokConfigured(byokConfig);
+
+  const handleUpdateByokConfig = useCallback((next: ByokAiConfig) => {
+    setByokConfig(saveByokConfig(next));
+  }, []);
+
+  const handleClearByokKeys = useCallback(() => {
+    setByokConfig((curr) => clearByokKeys(curr));
+    showToast('Cleared stored API keys');
+  }, [showToast]);
+
+  const handleOpenAiSettings = useCallback(() => {
+    setMobileDrawer(null);
+    setSettingsOpen(true);
+    setFocusAiKeySignal((s) => s + 1);
+  }, []);
+
   const prepToolPanel =
     prepInteractive.activeTool && activeDesign ? (
       <PrepToolPopover
@@ -1537,6 +1577,9 @@ export default function App() {
         onRedo={handleRedoPrep}
         onNotify={showToast}
         lastPickedColor={lastPickedColor}
+        byokConfig={byokConfig}
+        isByokConfigured={byokConfigured}
+        onOpenAiSettings={handleOpenAiSettings}
       />
     ) : null;
 
@@ -1591,6 +1634,7 @@ export default function App() {
     onUndo: handleUndoPrep,
     onRedo: handleRedoPrep,
     onDownloadVectorSvg: handleDownloadVectorSvg,
+    isByokConfigured: byokConfigured,
   };
 
   const rightInspectorProps = {
@@ -1746,6 +1790,12 @@ export default function App() {
             unit={unit}
             onChangeUnit={setUnit}
             onNotify={showToast}
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            focusAiKeySignal={focusAiKeySignal}
+            byokConfig={byokConfig}
+            onChangeByokConfig={handleUpdateByokConfig}
+            onClearByokKeys={handleClearByokKeys}
           />
         </div>
       </header>

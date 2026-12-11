@@ -14,6 +14,7 @@ import {
   Hexagon,
   Image as ImageIcon,
   ImageMinus,
+  KeyRound,
   Lasso,
   Layers,
   Loader2,
@@ -57,6 +58,7 @@ import {
   buildSelectionMask,
   canvasToPngDataUrl,
   cloneCanvas,
+  compositeMaskedAiEdit,
   computeAutoLevelsParams,
   computeLuminanceHistogram,
   extractDominantColors,
@@ -70,6 +72,8 @@ import {
   removeStrayIslands,
   selectionMaskToBinaryPngDataUrl,
 } from '../dtf/prepEngine';
+import { ByokAiError, runByokAiEdit, runByokAiRemoveBg } from '../dtf/byokAiClient';
+import { getActiveByokModel, type ByokAiConfig } from '../dtf/byokSettings';
 import type { PrepInteractiveState } from '../dtf/prepStateTypes';
 import type {
   DesignMark,
@@ -114,27 +118,35 @@ interface PrepToolPopoverProps {
   onRedo: () => void;
   onNotify: (msg: string) => void;
   lastPickedColor: { hex: string; rgb: [number, number, number]; seed: { x: number; y: number } } | null;
+  byokConfig: ByokAiConfig;
+  isByokConfigured: boolean;
+  onOpenAiSettings: () => void;
 }
 
-async function safeReadJsonResponse<T = Record<string, unknown>>(resp: Response): Promise<T> {
-  const contentType = resp.headers.get('content-type') || '';
-  const text = await resp.text();
-  if (contentType.includes('application/json')) {
-    try {
-      return JSON.parse(text) as T;
-    } catch {
-      throw new Error(`Invalid JSON response from server (HTTP ${resp.status}).`);
-    }
+function estimateUpscaleDims(
+  width: number,
+  height: number,
+  mode: 'photo' | 'graphic' | 'transparent' | 'wonder3'
+): { targetWidth: number; targetHeight: number; scaleLabel: string } {
+  const sw = Math.max(1, Math.round(width));
+  const sh = Math.max(1, Math.round(height));
+  const coarse = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)')?.matches ?? false);
+  const lowCpu = typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 4;
+  const navMem = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory : undefined;
+  const mobile = coarse || lowCpu || (typeof navMem === 'number' && navMem <= 4);
+  const maxDim = mode === 'transparent' ? (mobile ? 2048 : 3072) : mobile ? 2560 : 3840;
+  const longEdge = Math.max(sw, sh);
+  if (longEdge >= maxDim) {
+    return { targetWidth: sw, targetHeight: sh, scaleLabel: '1× polish' };
   }
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw new Error(
-      resp.ok
-        ? 'Unexpected non-JSON response from server.'
-        : `Server error (HTTP ${resp.status}).`
-    );
-  }
+  const scale = Math.min(4, Math.max(1, maxDim / longEdge));
+  const targetWidth = Math.max(sw, Math.round(sw * scale));
+  const targetHeight = Math.max(sh, Math.round(sh * scale));
+  return {
+    targetWidth,
+    targetHeight,
+    scaleLabel: `${Number((targetWidth / sw).toFixed(1))}×`,
+  };
 }
 
 async function downscaleFileToDataUrl(file: File, maxDim = 1536): Promise<string> {
@@ -185,9 +197,9 @@ const SELECTION_OPTIONS: Array<{
 const MARK_SYMBOLS: MarkSymbol[] = ['©', '®', '™', '℠', '℗'];
 
 const TOOL_TITLES: Record<PrepToolId, string> = {
-  'ai-upscale': 'AI Upscale',
+  'ai-upscale': '4K Upscale',
   'ai-edit': 'AI Image Edit',
-  'ai-vector': 'AI Vector',
+  'ai-vector': 'Vectorize SVG',
   'bg-remove': 'Background Remove',
   eraser: 'Eraser',
   'add-halftone': 'Add Halftone',
@@ -230,10 +242,13 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   onRedo,
   onNotify,
   lastPickedColor,
+  byokConfig,
+  isByokConfigured,
+  onOpenAiSettings,
 }) => {
-  // Common async AI busy state
+  // Common async busy state
   const [aiBusyLabel, setAiBusyLabel] = useState<string | null>(null);
-  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<{ message: string; shouldOpenSettings?: boolean } | null>(null);
   const aiAbortRef = useRef<AbortController | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -241,7 +256,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [tool]);
 
-  // 1. AI Upscale state
+  // 1. 4K Upscale state
   const [upscaleMode, setUpscaleMode] = useState<'photo' | 'graphic' | 'transparent' | 'wonder3'>('graphic');
   const [upscaleBg, setUpscaleBg] = useState<'white' | 'black' | 'custom'>('white');
   const [upscaleBgHex, setUpscaleBgHex] = useState<string>('#FFFFFF');
@@ -254,10 +269,14 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   const [aiEditBgHex, setAiEditBgHex] = useState<string>('#FFFFFF');
   const refInputRef = useRef<HTMLInputElement>(null);
 
-  // 3. AI Vector state
+  // 3. Vectorize SVG state
   const [vectorMode, setVectorMode] = useState<'basic' | 'premium'>('basic');
   const [vectorReplaceBehind, setVectorReplaceBehind] = useState<boolean>(true);
-  const [lastVectorSvg, setLastVectorSvg] = useState<string | null>(null);
+  const [lastVectorResult, setLastVectorResult] = useState<{
+    svgCode: string;
+    isPartial: boolean;
+    byteSize: number;
+  } | null>(null);
 
   // 4. Background Remove state
   const [bgSubMode, setBgSubMode] = useState<'menu' | 'by-color' | 'auto' | 'outer'>('menu');
@@ -349,7 +368,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     setAiError(null);
     setAiBusyLabel(null);
     setBgSubMode('menu');
-    setLastVectorSvg(null);
+    setLastVectorResult(null);
     setSelectedEffect(null);
     setRecolorTab('anything');
     onPatchInteractive({
@@ -739,7 +758,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     });
   };
 
-  // --- AI API CALLERS ---
+  // --- LOCAL CLIENT-SIDE & BYOK RUNNERS ---
   const handleRunAiUpscale = async () => {
     if (!workingCanvas) return;
     aiAbortRef.current?.abort();
@@ -747,40 +766,30 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     aiAbortRef.current = controller;
     const targetDesignId = activeDesignId;
     setAiError(null);
-    setAiBusyLabel('Upscaling artwork with AI...');
+    setAiBusyLabel('Preparing 4K upscale...');
     try {
       const bgHex =
         upscaleBg === 'white' ? '#FFFFFF' : upscaleBg === 'black' ? '#000000' : upscaleBgHex;
-      const prepared =
-        upscaleMode === 'transparent'
-          ? workingCanvas
-          : flattenImageToColor(workingCanvas, bgHex);
-      const imageDataUrl = canvasToPngDataUrl(prepared, 1536);
-
-      const resp = await fetch('/api/ai/upscale', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const { upscaleCanvasClientSide } = await import('../dtf/upscaleEngine');
+      const result = await upscaleCanvasClientSide(workingCanvas, {
+        mode: upscaleMode,
+        backgroundHex: bgHex,
         signal: controller.signal,
-        body: JSON.stringify({
-          imageDataUrl,
-          mode: upscaleMode,
-          backgroundHex: bgHex,
-        }),
+        onProgress: (p) => {
+          if (!controller.signal.aborted) {
+            setAiBusyLabel(`${p.stage} ${p.pct}%`);
+          }
+        },
       });
-      const json = await safeReadJsonResponse<{ imageDataUrl?: string; error?: string }>(resp);
-      if (!resp.ok || !json.imageDataUrl) {
-        throw new Error(json.error || 'AI Upscale failed');
-      }
-      const upscaled = await loadExactCanvas(json.imageDataUrl);
       if (controller.signal.aborted) return;
       onCommitCanvas(
-        upscaled,
-        `AI Upscaled (${upscaleMode}) to ${upscaled.width}×${upscaled.height} px`,
+        result.canvas,
+        `Upscaled (${upscaleMode}) to ${result.canvas.width}×${result.canvas.height} px`,
         { targetDesignId }
       );
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      setAiError(err instanceof Error ? err.message : 'AI Upscale failed');
+      setAiError({ message: err instanceof Error ? err.message : '4K Upscale failed' });
     } finally {
       if (aiAbortRef.current === controller) {
         aiAbortRef.current = null;
@@ -791,8 +800,12 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
 
   const handleRunAiEdit = async () => {
     if (!workingCanvas) return;
+    if (!isByokConfigured) {
+      onOpenAiSettings();
+      return;
+    }
     if (!aiEditPrompt.trim()) {
-      setAiError('Describe what you want to change first.');
+      setAiError({ message: 'Describe what you want to change first.' });
       return;
     }
     aiAbortRef.current?.abort();
@@ -811,47 +824,57 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       const imageDataUrl = canvasToPngDataUrl(prepared, 1536);
 
       let maskDataUrl: string | undefined;
+      let activeMask: Uint8Array | null = null;
       if (interactive.selectionMode !== 'entire' && interactive.selectionRegion) {
-        const mask = buildSelectionMask(
+        activeMask = buildSelectionMask(
           workingCanvas,
           interactive.selectionMode,
           interactive.selectionRegion
         );
         maskDataUrl = selectionMaskToBinaryPngDataUrl(
-          mask,
+          activeMask,
           workingCanvas.width,
           workingCanvas.height,
           1536
         );
       }
 
-      const resp = await fetch('/api/ai/edit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await runByokAiEdit({
+        config: byokConfig,
+        imageDataUrl,
+        maskDataUrl,
+        referenceImages: aiEditRefs,
+        prompt: aiEditPrompt.trim(),
+        resolution: aiEditResolution,
+        transparentBg: aiEditBg === 'transparent',
         signal: controller.signal,
-        body: JSON.stringify({
-          imageDataUrl,
-          maskDataUrl,
-          referenceImages: aiEditRefs,
-          prompt: aiEditPrompt.trim(),
-          resolution: aiEditResolution,
-          transparentBg: aiEditBg === 'transparent',
-        }),
       });
-      const json = await safeReadJsonResponse<{ imageDataUrl?: string; error?: string }>(resp);
-      if (!resp.ok || !json.imageDataUrl) {
-        throw new Error(json.error || 'AI Image Edit failed');
-      }
-      const edited = await loadExactCanvas(json.imageDataUrl);
+
+      const editedRaw = await loadExactCanvas(res.imageDataUrl);
       if (controller.signal.aborted) return;
-      onCommitCanvas(edited, `Applied AI Image Edit (${aiEditResolution})`, {
+
+      const finalCanvas = activeMask
+        ? compositeMaskedAiEdit(
+            prepared,
+            editedRaw,
+            activeMask,
+            workingCanvas.width,
+            workingCanvas.height
+          )
+        : editedRaw;
+
+      onCommitCanvas(finalCanvas, `Applied AI Image Edit (${aiEditResolution})`, {
         targetDesignId,
         forceFullColor: true,
       });
       onPatchInteractive({ selectionRegion: null, previewCanvas: null });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      setAiError(err instanceof Error ? err.message : 'AI Image Edit failed');
+      if (err instanceof ByokAiError) {
+        setAiError({ message: err.message, shouldOpenSettings: err.shouldOpenSettings });
+      } else {
+        setAiError({ message: err instanceof Error ? err.message : 'AI Image Edit failed' });
+      }
     } finally {
       if (aiAbortRef.current === controller) {
         aiAbortRef.current = null;
@@ -867,91 +890,59 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     aiAbortRef.current = controller;
     const targetDesignId = activeDesignId;
     setAiError(null);
-    setAiBusyLabel('Vectorizing artwork into layered SVG...');
+    setAiBusyLabel('Preparing SVG trace...');
     try {
-      const imageDataUrl = canvasToPngDataUrl(workingCanvas, 1280);
-      const resp = await fetch('/api/ai/vector', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const mask =
+        interactive.selectionMode !== 'entire' && interactive.selectionRegion
+          ? buildSelectionMask(
+              workingCanvas,
+              interactive.selectionMode,
+              interactive.selectionRegion
+            )
+          : null;
+
+      const { vectorizeCanvasClientSide } = await import('../dtf/vectorEngine');
+      const res = await vectorizeCanvasClientSide(workingCanvas, {
+        mode: vectorMode,
+        mask,
+        replaceBehind: vectorReplaceBehind,
         signal: controller.signal,
-        body: JSON.stringify({
-          imageDataUrl,
-          vectorizerMode: vectorMode,
-        }),
+        onProgress: (p) => {
+          if (!controller.signal.aborted) {
+            const label =
+              p.phase === 'prepare'
+                ? 'Preparing trace...'
+                : p.phase === 'trace'
+                ? 'Tracing Bezier curves...'
+                : 'Rendering crisp preview...';
+            setAiBusyLabel(`${label} ${p.pct}%`);
+          }
+        },
       });
-      const json = await safeReadJsonResponse<{
-        imageDataUrl?: string | null;
-        svgCode?: string | null;
-        error?: string;
-      }>(resp);
-      if (!resp.ok || (!json.imageDataUrl && !json.svgCode)) {
-        throw new Error(json.error || 'AI Vectorization failed');
-      }
       if (controller.signal.aborted) return;
 
-      // Load raster preview (or rasterize SVG safely via Blob img URL)
-      let resultCanvas: HTMLCanvasElement;
-      if (json.imageDataUrl) {
-        resultCanvas = await loadExactCanvas(json.imageDataUrl);
-      } else if (json.svgCode) {
-        const svgBlob = new Blob([json.svgCode], { type: 'image/svg+xml' });
-        const svgUrl = URL.createObjectURL(svgBlob);
-        try {
-          resultCanvas = await loadExactCanvas(svgUrl);
-        } finally {
-          URL.revokeObjectURL(svgUrl);
-        }
-      } else {
-        throw new Error('AI Vectorization returned empty output.');
-      }
-      if (controller.signal.aborted) return;
-
-      const isPartialComposite =
-        interactive.selectionMode !== 'entire' &&
-        Boolean(interactive.selectionRegion) &&
-        !vectorReplaceBehind;
-
-      if (isPartialComposite && interactive.selectionRegion) {
-        const mask = buildSelectionMask(
-          workingCanvas,
-          interactive.selectionMode,
-          interactive.selectionRegion
-        );
-        const mw = workingCanvas.width;
-        const mh = workingCanvas.height;
-        const maskedOverlay = document.createElement('canvas');
-        maskedOverlay.width = mw;
-        maskedOverlay.height = mh;
-        const octx = maskedOverlay.getContext('2d')!;
-        octx.drawImage(resultCanvas, 0, 0, mw, mh);
-        const oImg = octx.getImageData(0, 0, mw, mh);
-        for (let i = 0; i < mw * mh; i++) {
-          if (mask[i] === 0) oImg.data[i * 4 + 3] = 0;
-        }
-        octx.putImageData(oImg, 0, 0);
-
-        const merged = cloneCanvas(workingCanvas);
-        const mctx = merged.getContext('2d')!;
-        mctx.drawImage(maskedOverlay, 0, 0);
-        resultCanvas = merged;
-        setLastVectorSvg(null);
-      } else if (json.svgCode) {
-        setLastVectorSvg(json.svgCode);
-      }
+      setLastVectorResult({
+        svgCode: res.svgCode,
+        isPartial: res.isPartialSelection,
+        byteSize: res.svgByteSize,
+      });
 
       onCommitCanvas(
-        resultCanvas,
-        isPartialComposite
-          ? 'Vectorized selected region onto artwork'
+        res.canvas,
+        res.isPartialSelection
+          ? 'Vectorized selected region into SVG'
           : 'Vectorized artwork (SVG ready to download)',
         {
-          vectorSvg: isPartialComposite ? undefined : json.svgCode || undefined,
+          vectorSvg: res.isPartialSelection ? undefined : res.svgCode,
           targetDesignId,
         }
       );
+      if (res.isPartialSelection) {
+        onPatchInteractive({ selectionRegion: null, previewCanvas: null });
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      setAiError(err instanceof Error ? err.message : 'AI Vectorization failed');
+      setAiError({ message: err instanceof Error ? err.message : 'Vectorization failed' });
     } finally {
       if (aiAbortRef.current === controller) {
         aiAbortRef.current = null;
@@ -962,32 +953,37 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
 
   const handleRunAiRemoveBg = async () => {
     if (!workingCanvas) return;
+    if (!isByokConfigured) {
+      onOpenAiSettings();
+      return;
+    }
     aiAbortRef.current?.abort();
     const controller = new AbortController();
     aiAbortRef.current = controller;
     const targetDesignId = activeDesignId;
     setAiError(null);
-    setAiBusyLabel('Removing background with AI...');
+    setAiBusyLabel('Removing background via BYOK AI...');
     try {
       const imageDataUrl = canvasToPngDataUrl(workingCanvas, 1536);
-      const resp = await fetch('/api/ai/remove-bg', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await runByokAiRemoveBg({
+        config: byokConfig,
+        imageDataUrl,
         signal: controller.signal,
-        body: JSON.stringify({ imageDataUrl }),
       });
-      const json = await safeReadJsonResponse<{ imageDataUrl?: string; error?: string }>(resp);
-      if (!resp.ok || !json.imageDataUrl) {
-        throw new Error(json.error || 'AI Background Remove failed');
-      }
-      const cutout = await loadExactCanvas(json.imageDataUrl);
+      const cutout = await loadExactCanvas(res.imageDataUrl);
       if (controller.signal.aborted) return;
       onCommitCanvas(cutout, 'AI Background Removed (transparent PNG)', { targetDesignId });
       setBgSubMode('menu');
       onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'none' });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      setAiError(err instanceof Error ? err.message : 'AI Background Remove failed');
+      if (err instanceof ByokAiError) {
+        setAiError({ message: err.message, shouldOpenSettings: err.shouldOpenSettings });
+      } else {
+        setAiError({
+          message: err instanceof Error ? err.message : 'AI Background Remove failed',
+        });
+      }
     } finally {
       if (aiAbortRef.current === controller) {
         aiAbortRef.current = null;
@@ -1156,14 +1152,36 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       {/* Tool Body */}
       <div className="p-3 space-y-3 text-xs">
         {aiError && (
-          <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-600 dark:text-red-300 text-[11px] leading-snug">
-            {aiError}
+          <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-600 dark:text-red-300 text-[11px] leading-snug space-y-2">
+            <div>{aiError.message}</div>
+            {aiError.shouldOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenAiSettings}
+                className="px-2.5 py-1 rounded bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+              >
+                <KeyRound className="w-3 h-3" />
+                <span>Open API Settings</span>
+              </button>
+            )}
           </div>
         )}
 
-        {/* ==================== 1. AI UPSCALE ==================== */}
+        {/* ==================== 1. 4K UPSCALE ==================== */}
         {tool === 'ai-upscale' && (
           <div className="space-y-3">
+            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-500">
+              <span className="font-medium">Runs locally · No API key</span>
+              {workingCanvas && (() => {
+                const est = estimateUpscaleDims(workingCanvas.width, workingCanvas.height, upscaleMode);
+                return (
+                  <span className="font-mono-tabular">
+                    {workingCanvas.width}×{workingCanvas.height} → {est.targetWidth}×{est.targetHeight} ({est.scaleLabel})
+                  </span>
+                );
+              })()}
+            </div>
+
             <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 Upscale Type
@@ -1171,10 +1189,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
-                    { id: 'photo', label: 'Photo', tip: 'Upscale photographic artwork cleanly to 4K' },
-                    { id: 'graphic', label: 'Graphic', tip: 'Upscale logos, illustrations, and sharp DTF graphics to 4K' },
+                    { id: 'photo', label: 'Photo', tip: 'Stepped MKS-2013 & CAS sharpening for photographic artwork up to 4K' },
+                    { id: 'graphic', label: 'Graphic', tip: 'Vector-trace logos, typography, and illustrations to crisp 4K' },
                     { id: 'transparent', label: 'Transparent', tip: 'Upscale while preserving a 100% transparent PNG background' },
-                    { id: 'wonder3', label: 'Wonder 3', tip: 'Restore fine details and remove artifacts with AI detail polish' },
+                    { id: 'wonder3', label: 'Wonder 3', tip: 'Clean JPEG compression noise and polish fine detail up to 4K' },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -1241,31 +1259,79 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={Boolean(aiBusyLabel) || !workingCanvas}
-              onClick={handleRunAiUpscale}
-              data-tooltip="Run AI Upscale on the active artwork"
-              className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {aiBusyLabel ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{aiBusyLabel}</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  <span>Upscale Now</span>
-                </>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={Boolean(aiBusyLabel) || !workingCanvas}
+                onClick={handleRunAiUpscale}
+                data-tooltip="Run local 4K Upscale on the active artwork"
+                className="flex-1 py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {aiBusyLabel ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span className="truncate">{aiBusyLabel}</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    <span>Upscale Now</span>
+                  </>
+                )}
+              </button>
+              {aiBusyLabel && (
+                <button
+                  type="button"
+                  onClick={() => aiAbortRef.current?.abort()}
+                  className="py-2.5 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium cursor-pointer shrink-0"
+                >
+                  Cancel
+                </button>
               )}
-            </button>
+            </div>
           </div>
         )}
 
         {/* ==================== 2. AI IMAGE EDIT ==================== */}
         {tool === 'ai-edit' && (
           <div className="space-y-3">
+            {!isByokConfigured ? (
+              <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-500/10 space-y-2">
+                <div className="flex items-start gap-2 text-[11px] text-amber-300 leading-snug">
+                  <KeyRound className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-semibold text-[var(--text-primary)]">
+                      Bring Your Own Key (BYOK)
+                    </div>
+                    <div className="text-[var(--text-muted)] mt-0.5">
+                      Add your personal Google Gemini or OpenRouter API key in Settings to run prompt-based AI image edits directly from your browser.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenAiSettings}
+                  className="w-full py-2 px-3 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Add API Key in Settings</span>
+                </button>
+              </div>
+            ) : (
+              <div className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-emerald-500 font-medium truncate">
+                  BYOK · {byokConfig.provider === 'gemini' ? 'Gemini' : 'OpenRouter'} · {getActiveByokModel(byokConfig)}
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenAiSettings}
+                  className="text-[#3B82F6] hover:underline shrink-0 cursor-pointer"
+                >
+                  Settings
+                </button>
+              </div>
+            )}
+
             <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 What to Edit
@@ -1410,31 +1476,51 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={Boolean(aiBusyLabel) || !workingCanvas}
-              onClick={handleRunAiEdit}
-              data-tooltip="Submit prompt and selection to AI Image Edit"
-              className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {aiBusyLabel ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{aiBusyLabel}</span>
-                </>
-              ) : (
-                <>
-                  <Wand2 className="w-4 h-4" />
-                  <span>Apply Edit</span>
-                </>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={Boolean(aiBusyLabel) || !workingCanvas}
+                onClick={handleRunAiEdit}
+                data-tooltip={
+                  isByokConfigured
+                    ? 'Submit prompt and selection using your API key'
+                    : 'Open Settings to enter your Gemini or OpenRouter API key'
+                }
+                className="flex-1 py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {aiBusyLabel ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span className="truncate">{aiBusyLabel}</span>
+                  </>
+                ) : (
+                  <>
+                    <Wand2 className="w-4 h-4" />
+                    <span>{isByokConfigured ? 'Apply Edit' : 'Configure API Key'}</span>
+                  </>
+                )}
+              </button>
+              {aiBusyLabel && (
+                <button
+                  type="button"
+                  onClick={() => aiAbortRef.current?.abort()}
+                  className="py-2.5 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium cursor-pointer shrink-0"
+                >
+                  Cancel
+                </button>
               )}
-            </button>
+            </div>
           </div>
         )}
 
-        {/* ==================== 3. AI VECTOR ==================== */}
+        {/* ==================== 3. VECTORIZE SVG ==================== */}
         {tool === 'ai-vector' && (
           <div className="space-y-3">
+            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-500">
+              <span className="font-medium">Runs locally · No API key</span>
+              <span className="font-mono-tabular">WASM Bezier SVG</span>
+            </div>
+
             <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 What to Vectorize
@@ -1460,7 +1546,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 </button>
                 <button
                   type="button"
-                  data-tooltip="High-precision layered Bezier SVG vectorization"
+                  data-tooltip="High-precision spot-color Bezier SVG vectorization"
                   onClick={() => setVectorMode('premium')}
                   className={`py-2 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${vectorMode === 'premium'
                     ? 'bg-[#2563EB] border-[#38BDF8] text-white'
@@ -1482,43 +1568,67 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               </label>
             </div>
 
-            <button
-              type="button"
-              disabled={Boolean(aiBusyLabel) || !workingCanvas}
-              onClick={handleRunAiVector}
-              data-tooltip="Convert the selected artwork into crisp layered SVG paths"
-              className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {aiBusyLabel ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{aiBusyLabel}</span>
-                </>
-              ) : (
-                <>
-                  <PenTool className="w-4 h-4" />
-                  <span>Vectorize selection</span>
-                </>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={Boolean(aiBusyLabel) || !workingCanvas}
+                onClick={handleRunAiVector}
+                data-tooltip="Convert the selected artwork locally into crisp layered SVG paths"
+                className="flex-1 py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {aiBusyLabel ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span className="truncate">{aiBusyLabel}</span>
+                  </>
+                ) : (
+                  <>
+                    <PenTool className="w-4 h-4" />
+                    <span>Vectorize selection</span>
+                  </>
+                )}
+              </button>
+              {aiBusyLabel && (
+                <button
+                  type="button"
+                  onClick={() => aiAbortRef.current?.abort()}
+                  className="py-2.5 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium cursor-pointer shrink-0"
+                >
+                  Cancel
+                </button>
               )}
-            </button>
+            </div>
 
-            {lastVectorSvg && (
+            {lastVectorResult && (
               <button
                 type="button"
                 data-tooltip="Download the newly generated layered SVG vector file"
                 onClick={() => {
-                  const blob = new Blob([lastVectorSvg], { type: 'image/svg+xml' });
+                  const blob = new Blob([lastVectorResult.svgCode], {
+                    type: 'image/svg+xml;charset=utf-8',
+                  });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
                   a.href = url;
-                  a.download = 'vectorized_artwork.svg';
+                  a.download = lastVectorResult.isPartial
+                    ? 'vectorized_selection.svg'
+                    : 'vectorized_artwork.svg';
+                  document.body.appendChild(a);
                   a.click();
+                  document.body.removeChild(a);
                   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                 }}
                 className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Download Layered .SVG</span>
+                <span>
+                  {lastVectorResult.isPartial
+                    ? 'Download Selection .SVG'
+                    : 'Download Layered .SVG'}
+                </span>
+                <span className="text-[10px] font-mono-tabular opacity-85">
+                  ({Math.max(1, Math.round(lastVectorResult.byteSize / 1024))} KB)
+                </span>
               </button>
             )}
           </div>
@@ -1572,25 +1682,43 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 <span>Remove Outer Pixels</span>
               </button>
 
-              <button
-                type="button"
-                disabled={Boolean(aiBusyLabel) || !workingCanvas}
-                data-tooltip="Use AI to cleanly isolate the subject on a transparent PNG"
-                onClick={handleRunAiRemoveBg}
-                className="w-full py-2.5 px-3 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {aiBusyLabel ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>{aiBusyLabel}</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>AI Background Remove</span>
-                  </>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(aiBusyLabel) || !workingCanvas}
+                  data-tooltip={
+                    isByokConfigured
+                      ? 'Use your BYOK API key to isolate the subject on a transparent PNG'
+                      : 'Requires your Gemini or OpenRouter API key in Settings (or use the free local removal modes above)'
+                  }
+                  onClick={handleRunAiRemoveBg}
+                  className="flex-1 py-2.5 px-3 rounded-lg bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {aiBusyLabel ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span className="truncate">{aiBusyLabel}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>AI Background Remove</span>
+                      <span className="px-1.5 py-0.5 rounded bg-black/25 text-[9px] font-semibold uppercase">
+                        {isByokConfigured ? 'BYOK' : 'Requires API Key'}
+                      </span>
+                    </>
+                  )}
+                </button>
+                {aiBusyLabel && (
+                  <button
+                    type="button"
+                    onClick={() => aiAbortRef.current?.abort()}
+                    className="py-2.5 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium cursor-pointer shrink-0"
+                  >
+                    Cancel
+                  </button>
                 )}
-              </button>
+              </div>
             </div>
 
             {bgSubMode === 'by-color' && (

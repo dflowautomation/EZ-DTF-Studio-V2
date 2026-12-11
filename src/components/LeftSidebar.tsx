@@ -79,6 +79,7 @@ interface LeftSidebarProps {
   onUndo: () => void;
   onRedo: () => void;
   onDownloadVectorSvg: () => void;
+  isByokConfigured?: boolean;
   activeToolPanel?: React.ReactNode;
   onCloseDrawer?: () => void;
 }
@@ -120,6 +121,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onUndo,
   onRedo,
   onDownloadVectorSvg,
+  isByokConfigured = false,
   activeToolPanel,
   onCloseDrawer,
 }) => {
@@ -358,20 +360,30 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           type="button"
           disabled={!activeDesign}
           onClick={() => onOpenPrepTool('ai-upscale')}
-          data-tooltip="Upscale artwork resolution for crisp 300 DPI DTF prints"
+          data-tooltip="Upscale artwork locally up to 4K for crisp 300 DPI DTF prints (no API key needed)"
           className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${activePrepTool === 'ai-upscale'
               ? 'bg-[#2563EB] border-[#3B82F6] text-white'
               : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
             }`}
         >
-          <span className="inline-flex items-center gap-2">
-            <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
-            <span>AI Upscale</span>
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <Sparkles className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
+            <span className="truncate">4K Upscale</span>
           </span>
-          <ChevronRight
-            className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-upscale' ? 'opacity-90 rotate-90' : 'opacity-60'
-              }`}
-          />
+          <span className="inline-flex items-center gap-1.5 shrink-0">
+            <span
+              className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${activePrepTool === 'ai-upscale'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                }`}
+            >
+              Local
+            </span>
+            <ChevronRight
+              className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-upscale' ? 'opacity-90 rotate-90' : 'opacity-60'
+                }`}
+            />
+          </span>
         </button>
         {activePrepTool === 'ai-upscale' && activeToolPanel}
 
@@ -379,20 +391,32 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           type="button"
           disabled={!activeDesign}
           onClick={() => onOpenPrepTool('ai-edit')}
-          data-tooltip="Edit the full design or a masked region using a text prompt and reference images"
+          data-tooltip="Edit the full design or a masked region with your own Gemini or OpenRouter API key"
           className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${activePrepTool === 'ai-edit'
               ? 'bg-[#2563EB] border-[#3B82F6] text-white'
               : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
             }`}
         >
-          <span className="inline-flex items-center gap-2">
-            <Wand2 className="w-3.5 h-3.5 text-violet-400" />
-            <span>AI Image Edit</span>
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <Wand2 className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+            <span className="truncate">AI Image Edit</span>
           </span>
-          <ChevronRight
-            className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-edit' ? 'opacity-90 rotate-90' : 'opacity-60'
-              }`}
-          />
+          <span className="inline-flex items-center gap-1.5 shrink-0">
+            <span
+              className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${activePrepTool === 'ai-edit'
+                  ? 'bg-white/20 text-white'
+                  : isByokConfigured
+                  ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                  : 'bg-amber-500/15 text-amber-500 border border-amber-500/30'
+                }`}
+            >
+              BYOK
+            </span>
+            <ChevronRight
+              className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-edit' ? 'opacity-90 rotate-90' : 'opacity-60'
+                }`}
+            />
+          </span>
         </button>
         {activePrepTool === 'ai-edit' && activeToolPanel}
 
@@ -400,20 +424,30 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           type="button"
           disabled={!activeDesign}
           onClick={() => onOpenPrepTool('ai-vector')}
-          data-tooltip="Convert the design or a selected region into crisp layered vector artwork"
+          data-tooltip="Convert artwork or a selection into layered SVG paths locally in your browser (no API key needed)"
           className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${activePrepTool === 'ai-vector'
               ? 'bg-[#2563EB] border-[#3B82F6] text-white'
               : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
             }`}
         >
-          <span className="inline-flex items-center gap-2">
-            <PenTool className="w-3.5 h-3.5 text-cyan-400" />
-            <span>AI Vector</span>
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <PenTool className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span className="truncate">Vectorize SVG</span>
           </span>
-          <ChevronRight
-            className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-vector' ? 'opacity-90 rotate-90' : 'opacity-60'
-              }`}
-          />
+          <span className="inline-flex items-center gap-1.5 shrink-0">
+            <span
+              className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${activePrepTool === 'ai-vector'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                }`}
+            >
+              Local
+            </span>
+            <ChevronRight
+              className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-vector' ? 'opacity-90 rotate-90' : 'opacity-60'
+                }`}
+            />
+          </span>
         </button>
         {activePrepTool === 'ai-vector' && activeToolPanel}
       </section>
