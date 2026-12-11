@@ -72,6 +72,7 @@ import {
 import type { PrepInteractiveState } from '../dtf/prepStateTypes';
 import type {
   DesignMark,
+  EraserStroke,
   MarkSymbol,
   PrepToolId,
   SelectionMode,
@@ -90,8 +91,17 @@ interface PrepToolPopoverProps {
   onCommitCanvas: (
     canvas: HTMLCanvasElement,
     toastLabel: string,
-    extra?: { vectorSvg?: string; targetDesignId?: string; forceFullColor?: boolean }
+    extra?: {
+      vectorSvg?: string;
+      targetDesignId?: string;
+      forceFullColor?: boolean;
+      clearNoHalftone?: boolean;
+    }
   ) => void;
+  halftoneEnabled: boolean;
+  committedNoHalftoneCount: number;
+  onCommitNoHalftoneStrokes: (strokes: EraserStroke[]) => void;
+  onClearNoHalftoneStrokes: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -199,6 +209,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   onSwitchTool,
   onClose,
   onCommitCanvas,
+  halftoneEnabled,
+  committedNoHalftoneCount,
+  onCommitNoHalftoneStrokes,
+  onClearNoHalftoneStrokes,
   canUndo,
   canRedo,
   onUndo,
@@ -236,8 +250,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   const [bgContiguous, setBgContiguous] = useState<boolean>(false);
   const [bgChokePx, setBgChokePx] = useState<number>(2);
 
-  // 5. Eraser state
-  const [eraserMode, setEraserMode] = useState<'design' | 'halftones' | 'border'>('design');
+  // 5. Eraser state uses interactive.eraserMode synced with CanvasStage & App live de-halftoning
 
   // 6. Crop state
   const [autoCropTol, setAutoCropTol] = useState<number>(24);
@@ -326,6 +339,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       selectionRegion: null,
       cropActive: false,
       eraserActive: tool === 'eraser',
+      eraserMode: 'design',
       eraserStrokes: [],
       clickPickPurpose: 'none',
       recolorBrushActive: tool === 'recolor',
@@ -541,7 +555,17 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     }
 
     if (tool === 'eraser') {
-      const res = applyEraserStrokes(workingCanvas, interactive.eraserStrokes, eraserMode);
+      if (interactive.eraserMode === 'halftones' && halftoneEnabled) {
+        if (interactive.previewCanvas) {
+          onPatchInteractive({ previewCanvas: null });
+        }
+        return;
+      }
+      const res = applyEraserStrokes(
+        workingCanvas,
+        interactive.eraserStrokes,
+        interactive.eraserMode
+      );
       onPatchInteractive({ previewCanvas: res });
       return;
     }
@@ -622,7 +646,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     bgTolerance,
     bgContiguous,
     bgChokePx,
-    eraserMode,
+    interactive.eraserMode,
+    halftoneEnabled,
     interactive.eraserStrokes,
     interactive.recolorStrokes,
     recolorTab,
@@ -1643,7 +1668,11 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 {(
                   [
                     { id: 'design', label: 'Delete Design', tip: 'Erase artwork pixels directly to transparency' },
-                    { id: 'halftones', label: 'Delete Halftones', tip: 'Selectively erase loose halftone dots and semi-transparent specks' },
+                    {
+                      id: 'halftones',
+                      label: 'Delete Halftones',
+                      tip: 'Remove halftone dots in the brushed region and revert back to solid color',
+                    },
                     { id: 'border', label: 'Delete Border / Distress', tip: 'Distress and chip away along outer artwork edges' },
                   ] as const
                 ).map((m) => (
@@ -1651,9 +1680,15 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     key={m.id}
                     type="button"
                     data-tooltip={m.tip}
-                    onClick={() => setEraserMode(m.id)}
+                    onClick={() =>
+                      onPatchInteractive({
+                        eraserMode: m.id,
+                        eraserStrokes: [],
+                        previewCanvas: null,
+                      })
+                    }
                     className={`py-2 px-1.5 rounded-lg border text-[11px] font-medium leading-tight cursor-pointer ${
-                      eraserMode === m.id
+                      interactive.eraserMode === m.id
                         ? 'bg-[#0284C7] border-[#38BDF8] text-white'
                         : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                     }`}
@@ -1707,8 +1742,22 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               </div>
 
               <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
-                Click and drag directly on the artwork in Studio to erase. Press Commit when finished.
+                {interactive.eraserMode === 'halftones'
+                  ? 'Brush over any halftoned area to strip its halftone dots and restore solid ink color without deleting the artwork.'
+                  : 'Click and drag directly on the artwork in Studio to erase. Press Commit when finished.'}
               </p>
+
+              {interactive.eraserMode === 'halftones' && committedNoHalftoneCount > 0 && (
+                <button
+                  type="button"
+                  data-tooltip="Clear committed solid-color overrides and restore automatic halftones everywhere"
+                  onClick={onClearNoHalftoneStrokes}
+                  className="w-full py-1.5 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#38BDF8] text-[var(--text-secondary)] text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Restore All Halftones</span>
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -1723,11 +1772,29 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               </button>
               <button
                 type="button"
-                disabled={interactive.eraserStrokes.length === 0 || !interactive.previewCanvas}
-                data-tooltip="Commit erased changes permanently to the artwork"
+                disabled={
+                  interactive.eraserStrokes.length === 0 ||
+                  (!(interactive.eraserMode === 'halftones' && halftoneEnabled) &&
+                    !interactive.previewCanvas)
+                }
+                data-tooltip={
+                  interactive.eraserMode === 'halftones'
+                    ? 'Commit solid-color restoration to the brushed halftone areas'
+                    : 'Commit erased changes permanently to the artwork'
+                }
                 onClick={() => {
+                  if (interactive.eraserMode === 'halftones' && halftoneEnabled) {
+                    onCommitNoHalftoneStrokes(interactive.eraserStrokes);
+                    onClose();
+                    return;
+                  }
                   if (interactive.previewCanvas) {
-                    onCommitCanvas(interactive.previewCanvas, 'Committed Eraser edits');
+                    onCommitCanvas(
+                      interactive.previewCanvas,
+                      interactive.eraserMode === 'halftones'
+                        ? 'Restored solid color in brushed halftone areas'
+                        : 'Committed Eraser edits'
+                    );
                     onClose();
                   }
                 }}
@@ -1751,7 +1818,9 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   onClick={() => {
                     if (!workingCanvas) return;
                     const cropped = autoCropCanvas(workingCanvas, autoCropTol);
-                    onCommitCanvas(cropped, `Auto-cropped to ${cropped.width}×${cropped.height} px`);
+                    onCommitCanvas(cropped, `Auto-cropped to ${cropped.width}×${cropped.height} px`, {
+                      clearNoHalftone: true,
+                    });
                     onClose();
                   }}
                   className="py-2.5 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] hover:border-[#3B82F6] text-[var(--text-primary)] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
@@ -1826,7 +1895,9 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   onClick={() => {
                     if (!workingCanvas) return;
                     const cropped = manualCropCanvas(workingCanvas, interactive.cropRect);
-                    onCommitCanvas(cropped, `Cropped to ${cropped.width}×${cropped.height} px`);
+                    onCommitCanvas(cropped, `Cropped to ${cropped.width}×${cropped.height} px`, {
+                      clearNoHalftone: true,
+                    });
                     onClose();
                   }}
                   className="py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white font-semibold cursor-pointer disabled:opacity-45"

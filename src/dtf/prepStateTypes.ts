@@ -27,6 +27,7 @@ export interface PrepInteractiveState {
   cropRect: { x: number; y: number; w: number; h: number };
   /** Eraser interactive drawing */
   eraserActive: boolean;
+  eraserMode: 'design' | 'halftones' | 'border';
   eraserBrushType: 'circle' | 'square' | 'soft';
   eraserSizePx: number;
   eraserStrokes: EraserStroke[];
@@ -62,6 +63,7 @@ export function createInitialPrepInteractiveState(): PrepInteractiveState {
     cropActive: false,
     cropRect: { x: 0.06, y: 0.06, w: 0.88, h: 0.88 },
     eraserActive: false,
+    eraserMode: 'design',
     eraserBrushType: 'circle',
     eraserSizePx: 28,
     eraserStrokes: [],

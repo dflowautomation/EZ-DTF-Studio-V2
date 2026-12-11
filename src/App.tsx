@@ -39,6 +39,7 @@ import {
   type DesignAsset,
   type DesignKind,
   type DtfRenderResult,
+  type EraserStroke,
   type GarmentFit,
   type GarmentSize,
   type GarmentVariation,
@@ -61,6 +62,7 @@ interface DesignSnapshot {
   kind: DesignKind;
   preserveExactCanvas?: boolean;
   vectorSvg?: string;
+  noHalftoneStrokes?: EraserStroke[];
 }
 
 const PREVIEW_WORKING_WIDTH = 1120;
@@ -392,6 +394,22 @@ export default function App() {
     []
   );
 
+  const liveNoHalftoneStrokes = useMemo(
+    () =>
+      prepInteractive.activeTool === 'eraser' &&
+      prepInteractive.eraserMode === 'halftones' &&
+      activeSettings.enabled &&
+      prepInteractive.eraserStrokes.length > 0
+        ? prepInteractive.eraserStrokes
+        : undefined,
+    [
+      prepInteractive.activeTool,
+      prepInteractive.eraserMode,
+      activeSettings.enabled,
+      prepInteractive.eraserStrokes,
+    ]
+  );
+
   // Render active design (both White Shirt & Black Shirt variations) smoothly on change
   useEffect(() => {
     const seq = ++renderSeqRef.current;
@@ -427,6 +445,7 @@ export default function App() {
             dpi: 300,
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: whiteEffOverrides,
+            extraNoHalftoneStrokes: liveNoHalftoneStrokes,
           });
           if (renderSeqRef.current !== seq) return;
           layersByKeyRef.current[whiteLayerKey] = wRes.layers;
@@ -445,6 +464,7 @@ export default function App() {
             dpi: 300,
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: blackEffOverrides,
+            extraNoHalftoneStrokes: liveNoHalftoneStrokes,
           });
           if (renderSeqRef.current !== seq) return;
           layersByKeyRef.current[blackLayerKey] = bRes.layers;
@@ -458,6 +478,7 @@ export default function App() {
             dpi: 300,
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: blackEffOverrides,
+            extraNoHalftoneStrokes: liveNoHalftoneStrokes,
           });
           if (renderSeqRef.current !== seq) return;
           layersByKeyRef.current[blackLayerKey] = bRes.layers;
@@ -476,6 +497,7 @@ export default function App() {
             dpi: 300,
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: whiteEffOverrides,
+            extraNoHalftoneStrokes: liveNoHalftoneStrokes,
           });
           if (renderSeqRef.current !== seq) return;
           layersByKeyRef.current[whiteLayerKey] = wRes.layers;
@@ -501,6 +523,7 @@ export default function App() {
     blackLayerKey,
     buildEffectiveOverrides,
     soloLayerId,
+    liveNoHalftoneStrokes,
   ]);
 
   const activeResult = variation === 'white' ? whiteResult : blackResult;
@@ -694,7 +717,12 @@ export default function App() {
     async (
       canvas: HTMLCanvasElement,
       toastLabel: string,
-      extra?: { vectorSvg?: string; targetDesignId?: string; forceFullColor?: boolean }
+      extra?: {
+        vectorSvg?: string;
+        targetDesignId?: string;
+        forceFullColor?: boolean;
+        clearNoHalftone?: boolean;
+      }
     ) => {
       const targetId = extra?.targetDesignId ?? activeDesign?.id;
       if (!targetId) return;
@@ -712,6 +740,7 @@ export default function App() {
           kind: targetDesign.kind,
           preserveExactCanvas: targetDesign.preserveExactCanvas,
           vectorSvg: targetDesign.vectorSvg,
+          noHalftoneStrokes: targetDesign.noHalftoneStrokes,
         };
 
         const prevEntry = historyRef.current[targetId] ?? { past: [], future: [] };
@@ -745,6 +774,7 @@ export default function App() {
                   kind: extra?.forceFullColor ? 'full-color' : d.kind,
                   preserveExactCanvas: true,
                   vectorSvg: extra?.vectorSvg ?? d.vectorSvg,
+                  noHalftoneStrokes: extra?.clearNoHalftone ? undefined : d.noHalftoneStrokes,
                 }
               : d
           )
@@ -762,6 +792,65 @@ export default function App() {
     [activeDesign?.id, scheduleRevokeBlobUrl, showToast]
   );
 
+  const handleCommitNoHalftoneStrokes = useCallback(
+    (strokes: EraserStroke[]) => {
+      if (!activeDesign || strokes.length === 0) return;
+      const targetId = activeDesign.id;
+      const currentSnap: DesignSnapshot = {
+        sourceUrl: activeDesign.sourceUrl,
+        kind: activeDesign.kind,
+        preserveExactCanvas: activeDesign.preserveExactCanvas,
+        vectorSvg: activeDesign.vectorSvg,
+        noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+      };
+      setHistoryByDesign((prev) => {
+        const entry = prev[targetId] ?? { past: [], future: [] };
+        return {
+          ...prev,
+          [targetId]: {
+            past: [...entry.past.slice(-19), currentSnap],
+            future: [],
+          },
+        };
+      });
+      setDesigns((prev) =>
+        prev.map((d) =>
+          d.id === targetId
+            ? { ...d, noHalftoneStrokes: [...(d.noHalftoneStrokes ?? []), ...strokes] }
+            : d
+        )
+      );
+      showToast('Removed halftones and restored solid color in brushed area');
+    },
+    [activeDesign, showToast]
+  );
+
+  const handleClearNoHalftoneStrokes = useCallback(() => {
+    if (!activeDesign || !activeDesign.noHalftoneStrokes?.length) return;
+    const targetId = activeDesign.id;
+    const currentSnap: DesignSnapshot = {
+      sourceUrl: activeDesign.sourceUrl,
+      kind: activeDesign.kind,
+      preserveExactCanvas: activeDesign.preserveExactCanvas,
+      vectorSvg: activeDesign.vectorSvg,
+      noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+    };
+    setHistoryByDesign((prev) => {
+      const entry = prev[targetId] ?? { past: [], future: [] };
+      return {
+        ...prev,
+        [targetId]: {
+          past: [...entry.past.slice(-19), currentSnap],
+          future: [],
+        },
+      };
+    });
+    setDesigns((prev) =>
+      prev.map((d) => (d.id === targetId ? { ...d, noHalftoneStrokes: undefined } : d))
+    );
+    showToast('Restored automatic halftones across entire design');
+  }, [activeDesign, showToast]);
+
   const activeHistory = activeDesign
     ? historyByDesign[activeDesign.id] ?? { past: [], future: [] }
     : { past: [], future: [] };
@@ -774,6 +863,7 @@ export default function App() {
       kind: activeDesign.kind,
       preserveExactCanvas: activeDesign.preserveExactCanvas,
       vectorSvg: activeDesign.vectorSvg,
+      noHalftoneStrokes: activeDesign.noHalftoneStrokes,
     };
     setHistoryByDesign((prev) => {
       const entry = prev[activeDesign.id] ?? { past: [], future: [] };
@@ -794,6 +884,7 @@ export default function App() {
               kind: prevSnap.kind,
               preserveExactCanvas: prevSnap.preserveExactCanvas,
               vectorSvg: prevSnap.vectorSvg,
+              noHalftoneStrokes: prevSnap.noHalftoneStrokes,
             }
           : d
       )
@@ -809,6 +900,7 @@ export default function App() {
       kind: activeDesign.kind,
       preserveExactCanvas: activeDesign.preserveExactCanvas,
       vectorSvg: activeDesign.vectorSvg,
+      noHalftoneStrokes: activeDesign.noHalftoneStrokes,
     };
     setHistoryByDesign((prev) => {
       const entry = prev[activeDesign.id] ?? { past: [], future: [] };
@@ -829,6 +921,7 @@ export default function App() {
               kind: nextSnap.kind,
               preserveExactCanvas: nextSnap.preserveExactCanvas,
               vectorSvg: nextSnap.vectorSvg,
+              noHalftoneStrokes: nextSnap.noHalftoneStrokes,
             }
           : d
       )
@@ -1470,6 +1563,10 @@ export default function App() {
                   setPrepInteractive(createInitialPrepInteractiveState());
                 }}
                 onCommitCanvas={handleCommitPrepCanvas}
+                halftoneEnabled={activeSettings.enabled}
+                committedNoHalftoneCount={activeDesign.noHalftoneStrokes?.length ?? 0}
+                onCommitNoHalftoneStrokes={handleCommitNoHalftoneStrokes}
+                onClearNoHalftoneStrokes={handleClearNoHalftoneStrokes}
                 canUndo={activeHistory.past.length > 0}
                 canRedo={activeHistory.future.length > 0}
                 onUndo={handleUndoPrep}

@@ -591,7 +591,7 @@ export function applyEraserStrokes(
     return out;
   }
 
-  // Selective erase: paint stroke mask first, then erase only halftone dots or border pixels inside mask
+  // Selective edit: paint stroke mask first, then restore solid color for 'halftones' or distress edges for 'border'
   const maskCanvas = makeCanvas(w, h);
   const mctx = maskCanvas.getContext('2d', { willReadFrequently: true })!;
   for (const stroke of strokes) {
@@ -601,6 +601,74 @@ export function applyEraserStrokes(
   const maskData = mctx.getImageData(0, 0, w, h).data;
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
+
+  if (mode === 'halftones') {
+    // Pass 1: harden any semi-transparent halftone pixels inside the brushed region back to solid alpha
+    for (let i = 0; i < w * h; i++) {
+      if (maskData[i * 4] < 128) continue;
+      const o = i * 4;
+      if (d[o + 3] > 20 && d[o + 3] < 255) {
+        d[o + 3] = 255;
+      }
+    }
+
+    // Pass 2 & 3: close interior halftone knockout holes back into solid color without erasing any artwork
+    for (let pass = 0; pass < 2; pass++) {
+      const snap = new Uint8ClampedArray(d);
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          const idx = row + x;
+          if (maskData[idx * 4] < 128) continue;
+          const o = idx * 4;
+          if (snap[o + 3] > 20) continue;
+
+          let rSum = 0;
+          let gSum = 0;
+          let bSum = 0;
+          let opaqueCount = 0;
+          let hasLeft = false;
+          let hasRight = false;
+          let hasTop = false;
+          let hasBottom = false;
+
+          const y0 = Math.max(0, y - 4);
+          const y1 = Math.min(h - 1, y + 4);
+          const x0 = Math.max(0, x - 4);
+          const x1 = Math.min(w - 1, x + 4);
+          for (let ny = y0; ny <= y1; ny++) {
+            const nrow = ny * w;
+            const dy = ny - y;
+            for (let nx = x0; nx <= x1; nx++) {
+              if (nx === x && ny === y) continue;
+              const no = (nrow + nx) * 4;
+              if (snap[no + 3] < 128) continue;
+              const dx = nx - x;
+              rSum += snap[no];
+              gSum += snap[no + 1];
+              bSum += snap[no + 2];
+              opaqueCount++;
+              if (dx < 0) hasLeft = true;
+              else if (dx > 0) hasRight = true;
+              if (dy < 0) hasTop = true;
+              else if (dy > 0) hasBottom = true;
+            }
+          }
+
+          if (opaqueCount >= 2 && ((hasLeft && hasRight) || (hasTop && hasBottom))) {
+            d[o] = Math.round(rSum / opaqueCount);
+            d[o + 1] = Math.round(gSum / opaqueCount);
+            d[o + 2] = Math.round(bSum / opaqueCount);
+            d[o + 3] = 255;
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+    return out;
+  }
+
   const alphaOrig = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) alphaOrig[i] = d[i * 4 + 3];
 
@@ -616,35 +684,18 @@ export function applyEraserStrokes(
       const idx = row + x;
       if (maskData[idx * 4] < 128 || alphaOrig[idx] === 0) continue;
 
-      if (mode === 'halftones') {
-        // Erase small isolated/semi-transparent pixels or local dot clusters surrounded by transparency
-        let transparentNeighbors = 0;
-        for (let dy = -3; dy <= 3; dy += 2) {
-          for (let dx = -3; dx <= 3; dx += 2) {
-            const nx = x + dx;
-            const ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= w || ny >= h || alphaOrig[ny * w + nx] < 40) {
-              transparentNeighbors++;
-            }
-          }
-        }
-        if (alphaOrig[idx] < 245 || transparentNeighbors >= 5) {
-          d[idx * 4 + 3] = 0;
-        }
-      } else {
-        // 'border': distress/chip edge pixels near transparent boundary
-        const nearEdge =
-          alphaAt(x - 1, y) < 20 ||
-          alphaAt(x + 1, y) < 20 ||
-          alphaAt(x, y - 1) < 20 ||
-          alphaAt(x, y + 1) < 20 ||
-          alphaAt(x - 2, y) < 20 ||
-          alphaAt(x + 2, y) < 20 ||
-          alphaAt(x, y - 2) < 20 ||
-          alphaAt(x, y + 2) < 20;
-        if (nearEdge) {
-          d[idx * 4 + 3] = 0;
-        }
+      // 'border': distress/chip edge pixels near transparent boundary
+      const nearEdge =
+        alphaAt(x - 1, y) < 20 ||
+        alphaAt(x + 1, y) < 20 ||
+        alphaAt(x, y - 1) < 20 ||
+        alphaAt(x, y + 1) < 20 ||
+        alphaAt(x - 2, y) < 20 ||
+        alphaAt(x + 2, y) < 20 ||
+        alphaAt(x, y - 2) < 20 ||
+        alphaAt(x, y + 2) < 20;
+      if (nearEdge) {
+        d[idx * 4 + 3] = 0;
       }
     }
   }
@@ -1449,24 +1500,24 @@ export const VISUAL_EFFECT_LIST: Array<{
   label: string;
   desc: string;
 }> = [
-  { id: 'rhinestones', label: 'Rhinestones', desc: 'Faceted crystal gem pattern' },
-  { id: '3d-puff', label: '3D Puff', desc: 'Raised puff ink bevel & depth' },
-  { id: 'emboss', label: 'Emboss (pressed fabric)', desc: 'Pressed garment relief shading' },
-  { id: 'sequins', label: 'Sequins', desc: 'Shimmering circular sequin grid' },
-  { id: 'foil', label: 'Foil', desc: 'Metallic foil specular sheen' },
-  { id: 'dither', label: 'Dither', desc: 'Crisp retro stipple dithering' },
-  { id: 'posterize', label: 'Posterize (spot colors)', desc: 'Flat screen-print color bands' },
-  { id: 'stencil', label: 'One-Color Stencil', desc: 'Bold single-ink cutout stencil' },
-  { id: 'duotone', label: 'Duotone', desc: 'Two-tone shadow/highlight map' },
-  { id: 'sticker-outline', label: 'Sticker Outline', desc: 'Die-cut solid outer border' },
-  { id: 'retro-shadow', label: 'Retro Shadow / 3D', desc: 'Bold offset 3D block shadow' },
-  { id: 'retro-stripes', label: 'Retro Stripes', desc: 'Vintage horizontal stripe slice' },
-  { id: 'pixelate', label: 'Pixelate', desc: 'Crisp retro arcade mosaic' },
-  { id: 'glitch', label: 'Glitch', desc: 'RGB channel shift & scanlines' },
-  { id: 'wave', label: 'Wave', desc: 'Fluid wavy warp distortion' },
-  { id: 'ink-sketch', label: 'Ink Sketch', desc: 'Hand-inked contour linework' },
-  { id: 'invert', label: 'Invert Colors', desc: 'Full RGB negative inversion' },
-];
+    { id: 'rhinestones', label: 'Rhinestones', desc: 'Faceted crystal gem pattern' },
+    { id: '3d-puff', label: '3D Puff', desc: 'Raised puff ink bevel & depth' },
+    { id: 'emboss', label: 'Emboss (pressed fabric)', desc: 'Pressed garment relief shading' },
+    { id: 'sequins', label: 'Sequins', desc: 'Shimmering circular sequin grid' },
+    { id: 'foil', label: 'Foil', desc: 'Metallic foil specular sheen' },
+    { id: 'dither', label: 'Dither', desc: 'Crisp retro stipple dithering' },
+    { id: 'posterize', label: 'Posterize (spot colors)', desc: 'Flat screen-print color bands' },
+    { id: 'stencil', label: 'One-Color Stencil', desc: 'Bold single-ink cutout stencil' },
+    { id: 'duotone', label: 'Duotone', desc: 'Two-tone shadow/highlight map' },
+    { id: 'sticker-outline', label: 'Sticker Outline', desc: 'Die-cut solid outer border' },
+    { id: 'retro-shadow', label: 'Retro Shadow / 3D', desc: 'Bold offset 3D block shadow' },
+    { id: 'retro-stripes', label: 'Retro Stripes', desc: 'Vintage horizontal stripe slice' },
+    { id: 'pixelate', label: 'Pixelate', desc: 'Crisp retro arcade mosaic' },
+    { id: 'glitch', label: 'Glitch', desc: 'RGB channel shift & scanlines' },
+    { id: 'wave', label: 'Wave', desc: 'Fluid wavy warp distortion' },
+    { id: 'ink-sketch', label: 'Ink Sketch', desc: 'Hand-inked contour linework' },
+    { id: 'invert', label: 'Invert Colors', desc: 'Full RGB negative inversion' },
+  ];
 
 export function applyVisualEffect(
   src: HTMLCanvasElement,

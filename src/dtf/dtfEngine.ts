@@ -3,6 +3,7 @@ import type {
   DesignKind,
   DotShape,
   DtfRenderResult,
+  EraserStroke,
   GarmentVariation,
   HalftoneSettings,
   LayerOverride,
@@ -600,6 +601,71 @@ function writePixel(
   if (a >= 128) layer.inkPixels++;
 }
 
+function rasterizeNoHalftoneMask(
+  strokes: EraserStroke[] | undefined,
+  w: number,
+  h: number
+): Uint8Array | null {
+  if (!strokes || strokes.length === 0) return null;
+  const maskCanvas = createCanvas(w, h);
+  const ctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  for (const stroke of strokes) {
+    if (stroke.points.length === 0) continue;
+    const radius = Math.max(2, (stroke.sizePx / 600) * Math.max(w, h) * 0.5);
+    if (stroke.brushType === 'square') {
+      const stepPx = Math.max(1, radius * 0.4);
+      for (let i = 0; i < stroke.points.length; i++) {
+        const x0 = stroke.points[i].x * w;
+        const y0 = stroke.points[i].y * h;
+        if (i === 0) {
+          ctx.fillRect(x0 - radius, y0 - radius, radius * 2, radius * 2);
+          continue;
+        }
+        const pxPrev = stroke.points[i - 1].x * w;
+        const pyPrev = stroke.points[i - 1].y * h;
+        const dist = Math.hypot(x0 - pxPrev, y0 - pyPrev);
+        const steps = Math.max(1, Math.ceil(dist / stepPx));
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          const sx = pxPrev + (x0 - pxPrev) * t;
+          const sy = pyPrev + (y0 - pyPrev) * t;
+          ctx.fillRect(sx - radius, sy - radius, radius * 2, radius * 2);
+        }
+      }
+      continue;
+    }
+
+    ctx.lineWidth = radius * 2;
+    ctx.beginPath();
+    stroke.points.forEach((pt, idx) => {
+      const px = pt.x * w;
+      const py = pt.y * h;
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    if (stroke.points.length === 1) {
+      ctx.arc(stroke.points[0].x * w, stroke.points[0].y * h, radius, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.stroke();
+    }
+  }
+
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const mask = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    if (data[i * 4] >= 128) mask[i] = 1;
+  }
+  return mask;
+}
+
 /**
  * Core DTF Transfer Renderer.
  * Runs cleanly at interactive preview resolution (~1400px wide) OR at full 300 DPI
@@ -614,6 +680,7 @@ export async function renderDtfTransfer(params: {
   maxWorkingWidth?: number; // omit for full 300 DPI export!
   layerOverrides?: Record<string, LayerOverride>;
   skipUnderbase?: boolean;
+  extraNoHalftoneStrokes?: EraserStroke[];
 }): Promise<DtfRenderResult> {
   const {
     design,
@@ -624,6 +691,7 @@ export async function renderDtfTransfer(params: {
     maxWorkingWidth,
     layerOverrides = {},
     skipUnderbase = false,
+    extraNoHalftoneStrokes,
   } = params;
 
   const widthInches =
@@ -684,6 +752,12 @@ export async function renderDtfTransfer(params: {
       break;
     }
   }
+
+  const combinedNoHalftone = [
+    ...(design.noHalftoneStrokes ?? []),
+    ...(extraNoHalftoneStrokes ?? []),
+  ];
+  const noHalftoneMask = rasterizeNoHalftoneMask(combinedNoHalftone, w, h);
 
   const layersList: InternalLayerDef[] = [];
   let artworkPixelCount = 0;
@@ -893,26 +967,31 @@ export async function renderDtfTransfer(params: {
 
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
         const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+        const isSolidOverride = Boolean(noHalftoneMask && noHalftoneMask[i]);
 
         if (isKnockout) {
           if (chroma < 28 && lum >= 226) {
             writePixel(layerWhiteHighlights, o, 255, 255, 255, a);
           } else if (chroma < 32 && lum >= darkThreshLum) {
-            const t = (lum - darkThreshLum) / Math.max(1, 226 - darkThreshLum);
-            const whiteDensity = Math.pow(t, 0.88);
-            halftonedDarkPixels++;
-            if (!settings.enabled) {
-              const alphaWhite = Math.round(whiteDensity * a);
-              writePixel(
-                layerDarkHalftone,
-                o,
-                250,
-                252,
-                255,
-                settings.hardAlphaDTF ? (alphaWhite > 120 ? 255 : 0) : alphaWhite
-              );
-            } else if (sampleHalftoneInk(x, y, whiteDensity, cellPx, cosA, sinA, settings.dotShape)) {
-              writePixel(layerDarkHalftone, o, 250, 252, 255, settings.hardAlphaDTF ? 255 : a);
+            if (isSolidOverride) {
+              writePixel(layerColorArtwork, o, r, g, b, a);
+            } else {
+              const t = (lum - darkThreshLum) / Math.max(1, 226 - darkThreshLum);
+              const whiteDensity = Math.pow(t, 0.88);
+              halftonedDarkPixels++;
+              if (!settings.enabled) {
+                const alphaWhite = Math.round(whiteDensity * a);
+                writePixel(
+                  layerDarkHalftone,
+                  o,
+                  250,
+                  252,
+                  255,
+                  settings.hardAlphaDTF ? (alphaWhite > 120 ? 255 : 0) : alphaWhite
+                );
+              } else if (sampleHalftoneInk(x, y, whiteDensity, cellPx, cosA, sinA, settings.dotShape)) {
+                writePixel(layerDarkHalftone, o, 250, 252, 255, settings.hardAlphaDTF ? 255 : a);
+              }
             }
           } else if (chroma < 38 && lum < darkThreshLum) {
             halftonedDarkPixels++;
@@ -925,30 +1004,40 @@ export async function renderDtfTransfer(params: {
               writePixel(layerBlackKnockout, o, r, g, b, a);
             }
           } else if (lum < darkThreshLum + 55) {
-            halftonedDarkPixels++;
-            const t = Math.max(
-              0,
-              Math.min(1, (lum - darkThreshLum * 0.4) / Math.max(1, darkThreshLum * 0.6 + 55))
-            );
-            const colorDensity = 0.1 + Math.pow(t, 0.85) * (0.94 - 0.1);
-            const [lr, lg, lb] = liftColorForDarkGarment(r, g, b);
-            const cr = Math.round(r * 0.6 + lr * 0.4);
-            const cg = Math.round(g * 0.6 + lg * 0.4);
-            const cb = Math.round(b * 0.6 + lb * 0.4);
-            if (!settings.enabled) {
-              const alphaShadow = Math.round(colorDensity * a);
-              writePixel(
-                layerDarkHalftone,
-                o,
-                cr,
-                cg,
-                cb,
-                settings.hardAlphaDTF ? (alphaShadow >= 128 ? 255 : 0) : alphaShadow
+            if (isSolidOverride) {
+              writePixel(layerColorArtwork, o, r, g, b, a);
+            } else {
+              halftonedDarkPixels++;
+              const t = Math.max(
+                0,
+                Math.min(1, (lum - darkThreshLum * 0.4) / Math.max(1, darkThreshLum * 0.6 + 55))
               );
-            } else if (sampleHalftoneInk(x, y, colorDensity, cellPx, cosA, sinA, settings.dotShape)) {
-              writePixel(layerDarkHalftone, o, cr, cg, cb, settings.hardAlphaDTF ? 255 : a);
+              const colorDensity = 0.1 + Math.pow(t, 0.85) * (0.94 - 0.1);
+              const [lr, lg, lb] = liftColorForDarkGarment(r, g, b);
+              const cr = Math.round(r * 0.6 + lr * 0.4);
+              const cg = Math.round(g * 0.6 + lg * 0.4);
+              const cb = Math.round(b * 0.6 + lb * 0.4);
+              if (!settings.enabled) {
+                const alphaShadow = Math.round(colorDensity * a);
+                writePixel(
+                  layerDarkHalftone,
+                  o,
+                  cr,
+                  cg,
+                  cb,
+                  settings.hardAlphaDTF ? (alphaShadow >= 128 ? 255 : 0) : alphaShadow
+                );
+              } else if (sampleHalftoneInk(x, y, colorDensity, cellPx, cosA, sinA, settings.dotShape)) {
+                writePixel(layerDarkHalftone, o, cr, cg, cb, settings.hardAlphaDTF ? 255 : a);
+              }
             }
-          } else if (settings.enabled && darkDist && darkMask[i] && darkDist[i] > edgeProtectPx) {
+          } else if (
+            !isSolidOverride &&
+            settings.enabled &&
+            darkDist &&
+            darkMask[i] &&
+            darkDist[i] > edgeProtectPx
+          ) {
             halftonedDarkPixels++;
             const ramp = Math.min(1, (darkDist[i] - edgeProtectPx) / transitionBandPx);
             const targetDensity = 0.92 - ramp * (0.92 - interiorInkDensity);
@@ -961,7 +1050,11 @@ export async function renderDtfTransfer(params: {
         } else if (isVividLift) {
           const [lr, lg, lb] = liftColorForDarkGarment(r, g, b);
           const inHeavyFill = Boolean(
-            settings.enabled && fgDist && fgDist[i] > edgeProtectPx && (darkMask[i] || lum < 165)
+            !isSolidOverride &&
+            settings.enabled &&
+            fgDist &&
+            fgDist[i] > edgeProtectPx &&
+            (darkMask[i] || lum < 165)
           );
           if (inHeavyFill && fgDist) {
             halftonedDarkPixels++;
@@ -975,7 +1068,13 @@ export async function renderDtfTransfer(params: {
           }
         } else if (isWhiteSilver) {
           const useWhiteInk = meanFgLum < 175 ? lum < 145 : lum >= 185;
-          if (useWhiteInk) {
+          if (isSolidOverride) {
+            if (useWhiteInk) {
+              writePixel(layerColorArtwork, o, 244, 247, 252, a);
+            } else {
+              writePixel(layerColorArtwork, o, 148, 163, 184, a);
+            }
+          } else if (useWhiteInk) {
             if (settings.enabled && fgDist && fgDist[i] > edgeProtectPx) {
               halftonedDarkPixels++;
               const ramp = Math.min(1, (fgDist[i] - edgeProtectPx) / transitionBandPx);
@@ -1011,7 +1110,7 @@ export async function renderDtfTransfer(params: {
           // ventilate heavy dark fills, and keep chromatic ink & crisp edges sharp.
           if (chroma < 28 && lum >= 228) {
             writePixel(layerWhiteKnockout, o, 255, 255, 255, a);
-            if (lum < 236) {
+            if (lum < 236 && !isSolidOverride) {
               const darkness = (236 - lum) / Math.max(1, 236 - darkThreshLum);
               const inkDensity = Math.min(0.94, Math.pow(darkness, 0.92) * 0.92);
               halftonedDarkPixels++;
@@ -1030,23 +1129,33 @@ export async function renderDtfTransfer(params: {
               }
             }
           } else if (chroma < 28 && lum >= darkThreshLum && lum < 236) {
-            const darkness = (236 - lum) / Math.max(1, 236 - darkThreshLum);
-            const inkDensity = Math.min(0.94, Math.pow(darkness, 0.92) * 0.92);
-            halftonedDarkPixels++;
-            if (!settings.enabled) {
-              const alphaShade = Math.round(inkDensity * a);
-              writePixel(
-                layerLightHalftone,
-                o,
-                22,
-                25,
-                31,
-                settings.hardAlphaDTF ? (alphaShade > 100 ? 255 : 0) : alphaShade
-              );
-            } else if (sampleHalftoneInk(x, y, inkDensity, cellPx, cosA, sinA, settings.dotShape)) {
-              writePixel(layerLightHalftone, o, 22, 25, 31, settings.hardAlphaDTF ? 255 : a);
+            if (isSolidOverride) {
+              writePixel(layerColorArtwork, o, r, g, b, a);
+            } else {
+              const darkness = (236 - lum) / Math.max(1, 236 - darkThreshLum);
+              const inkDensity = Math.min(0.94, Math.pow(darkness, 0.92) * 0.92);
+              halftonedDarkPixels++;
+              if (!settings.enabled) {
+                const alphaShade = Math.round(inkDensity * a);
+                writePixel(
+                  layerLightHalftone,
+                  o,
+                  22,
+                  25,
+                  31,
+                  settings.hardAlphaDTF ? (alphaShade > 100 ? 255 : 0) : alphaShade
+                );
+              } else if (sampleHalftoneInk(x, y, inkDensity, cellPx, cosA, sinA, settings.dotShape)) {
+                writePixel(layerLightHalftone, o, 22, 25, 31, settings.hardAlphaDTF ? 255 : a);
+              }
             }
-          } else if (settings.enabled && darkDist && darkMask[i] && darkDist[i] > edgeProtectPx) {
+          } else if (
+            !isSolidOverride &&
+            settings.enabled &&
+            darkDist &&
+            darkMask[i] &&
+            darkDist[i] > edgeProtectPx
+          ) {
             halftonedDarkPixels++;
             const ramp = Math.min(1, (darkDist[i] - edgeProtectPx) / transitionBandPx);
             const targetDensity = 0.92 - ramp * (0.92 - interiorInkDensity);
@@ -1316,8 +1425,9 @@ export async function renderDtfTransfer(params: {
 
         if (darkMask[i]) {
           const d = darkDist[i];
-          if (!settings.enabled || d <= edgeProtectPx) {
-            // Protected fine text ("HAPPY MOVERS GROUP") and crisp outer rim
+          const isSolidOverride = Boolean(noHalftoneMask && noHalftoneMask[i]);
+          if (!settings.enabled || isSolidOverride || d <= edgeProtectPx) {
+            // Protected fine text ("HAPPY MOVERS GROUP") and crisp outer rim (or solid override)
             writePixel(layerFineDetail, o, primaryRgb[0], primaryRgb[1], primaryRgb[2], alphaByte);
           } else {
             // Heavy interior dark area -> apply soft-hand halftone ventilation
@@ -1510,6 +1620,7 @@ export async function renderDtfTransfer(params: {
         const g = src[o + 1];
         const b = src[o + 2];
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const isSolidOverride = Boolean(noHalftoneMask && noHalftoneMask[i]);
 
         // De-fringe: pixels right on the outer silhouette boundary that are bright JPEG blur
         if (inwardDist && inwardDist[i] <= 1.2 && lum > 175) {
@@ -1533,31 +1644,38 @@ export async function renderDtfTransfer(params: {
               255
             );
           } else if (lum >= darkThreshLum) {
-            // Map luminance [darkThreshLum .. 228] -> halftone density [0.06 .. 0.96]
-            const t = (lum - darkThreshLum) / Math.max(1, 228 - darkThreshLum);
-            // Slight S-curve gamma so midtones look rich and sculptural on black cotton
-            const whiteDensity = Math.pow(t, 0.88);
-            halftonedDarkPixels++;
+            if (isSolidOverride) {
+              const solidTone: [number, number, number] = isBlackSilverKnockout
+                ? [Math.round(r * 0.84), Math.round(g * 0.87), Math.round(b * 0.92)]
+                : [r, g, b];
+              writePixel(layerMidtoneHalftone, o, solidTone[0], solidTone[1], solidTone[2], 255);
+            } else {
+              // Map luminance [darkThreshLum .. 228] -> halftone density [0.06 .. 0.96]
+              const t = (lum - darkThreshLum) / Math.max(1, 228 - darkThreshLum);
+              // Slight S-curve gamma so midtones look rich and sculptural on black cotton
+              const whiteDensity = Math.pow(t, 0.88);
+              halftonedDarkPixels++;
 
-            if (!settings.enabled) {
-              const a = Math.round(whiteDensity * 255);
-              writePixel(
-                layerMidtoneHalftone,
-                o,
-                knockoutHalftoneRgb[0],
-                knockoutHalftoneRgb[1],
-                knockoutHalftoneRgb[2],
-                settings.hardAlphaDTF ? (a > 120 ? 255 : 0) : a
-              );
-            } else if (sampleHalftoneInk(x, y, whiteDensity, cellPx, cosA, sinA, settings.dotShape)) {
-              writePixel(
-                layerMidtoneHalftone,
-                o,
-                knockoutHalftoneRgb[0],
-                knockoutHalftoneRgb[1],
-                knockoutHalftoneRgb[2],
-                255
-              );
+              if (!settings.enabled) {
+                const a = Math.round(whiteDensity * 255);
+                writePixel(
+                  layerMidtoneHalftone,
+                  o,
+                  knockoutHalftoneRgb[0],
+                  knockoutHalftoneRgb[1],
+                  knockoutHalftoneRgb[2],
+                  settings.hardAlphaDTF ? (a > 120 ? 255 : 0) : a
+                );
+              } else if (sampleHalftoneInk(x, y, whiteDensity, cellPx, cosA, sinA, settings.dotShape)) {
+                writePixel(
+                  layerMidtoneHalftone,
+                  o,
+                  knockoutHalftoneRgb[0],
+                  knockoutHalftoneRgb[1],
+                  knockoutHalftoneRgb[2],
+                  255
+                );
+              }
             }
           } else {
             // Deep dark regions: store in optional dark/linework layers (hidden by default in knockout mode
@@ -1568,6 +1686,7 @@ export async function renderDtfTransfer(params: {
               halftonedDarkPixels++;
               if (
                 !settings.enabled ||
+                isSolidOverride ||
                 sampleHalftoneInk(x, y, 0.25, cellPx, cosA, sinA, settings.dotShape)
               ) {
                 writePixel(layerDarkHalftone, o, 26, 30, 38, 255);
@@ -1589,7 +1708,7 @@ export async function renderDtfTransfer(params: {
           if (lum < darkThreshLum) {
             // Deep dark ink: protect crisp outlines, halftone heavy mouth fills for soft hand-feel
             const d = darkInteriorDist[i];
-            if (!settings.enabled || d <= lineProtectPx) {
+            if (!settings.enabled || isSolidOverride || d <= lineProtectPx) {
               writePixel(layerLinework, o, 15, 17, 22, 255);
             } else {
               halftonedDarkPixels++;
@@ -1600,17 +1719,21 @@ export async function renderDtfTransfer(params: {
               }
             }
           } else if (lum < 236) {
-            // Smooth grey shading -> 45 deg crisp black halftone dots!
-            const darkness = (236 - lum) / Math.max(1, 236 - darkThreshLum);
-            // Boost subtle highlight shading slightly so delicate cheek gradients print cleanly on DTF
-            const inkDensity = Math.min(0.94, Math.pow(darkness, 0.92) * 0.92);
-            halftonedDarkPixels++;
+            if (isSolidOverride) {
+              writePixel(layerMidtoneHalftone, o, r, g, b, 255);
+            } else {
+              // Smooth grey shading -> 45 deg crisp black halftone dots!
+              const darkness = (236 - lum) / Math.max(1, 236 - darkThreshLum);
+              // Boost subtle highlight shading slightly so delicate cheek gradients print cleanly on DTF
+              const inkDensity = Math.min(0.94, Math.pow(darkness, 0.92) * 0.92);
+              halftonedDarkPixels++;
 
-            if (!settings.enabled) {
-              const a = Math.round(inkDensity * 255);
-              writePixel(layerMidtoneHalftone, o, 22, 24, 30, settings.hardAlphaDTF ? (a > 100 ? 255 : 0) : a);
-            } else if (sampleHalftoneInk(x, y, inkDensity, cellPx, cosA, sinA, settings.dotShape)) {
-              writePixel(layerMidtoneHalftone, o, 22, 25, 31, 255);
+              if (!settings.enabled) {
+                const a = Math.round(inkDensity * 255);
+                writePixel(layerMidtoneHalftone, o, 22, 24, 30, settings.hardAlphaDTF ? (a > 100 ? 255 : 0) : a);
+              } else if (sampleHalftoneInk(x, y, inkDensity, cellPx, cosA, sinA, settings.dotShape)) {
+                writePixel(layerMidtoneHalftone, o, 22, 25, 31, 255);
+              }
             }
           }
         }

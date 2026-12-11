@@ -178,6 +178,8 @@ export interface DesignAsset {
   preserveExactCanvas?: boolean;
   /** Optional SVG output produced by AI Vector for direct .svg download */
   vectorSvg?: string;
+  /** Brush regions where halftones should be suppressed and rendered as solid ink */
+  noHalftoneStrokes?: EraserStroke[];
 }
 
 export interface HalftoneSettings {
