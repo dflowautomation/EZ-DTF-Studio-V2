@@ -270,9 +270,11 @@ export const PrintSpecsView: React.FC<PrintSpecsViewProps> = ({
                                   src={item.design.sourceUrl}
                                   alt={`${item.design.name} black shirt`}
                                   referrerPolicy="no-referrer"
-                                  className={`max-w-full max-h-full object-contain ${
-                                    item.design.kind === 'full-color' ? '' : 'invert'
-                                  }`}
+                                  className={`max-w-full max-h-full object-contain ${item.design.kind !== 'full-color' ||
+                                      item.settings.blackShirtColorStyle === 'crisp-white-silver'
+                                      ? 'invert'
+                                      : ''
+                                    }`}
                                 />
                               </div>
                               <div>

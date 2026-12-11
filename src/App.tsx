@@ -13,7 +13,12 @@ import { PrepToolPopover } from './components/PrepToolPopover';
 import type { DesignSpecSummary } from './components/PrintSpecsView';
 import { RightInspector } from './components/RightInspector';
 import { SettingsMenu } from './components/SettingsMenu';
-import { evictSourceCacheUrl, loadCroppedSource, renderDtfTransfer } from './dtf/dtfEngine';
+import {
+  classifyUploadedArtwork,
+  evictSourceCacheUrl,
+  loadCroppedSource,
+  renderDtfTransfer,
+} from './dtf/dtfEngine';
 import {
   canvasToPngBlobUrl,
   cloneCanvas,
@@ -568,6 +573,41 @@ export default function App() {
     });
   };
 
+  const handleChangeDesignKind = (kind: DesignKind) => {
+    if (!activeDesign || activeDesign.kind === kind) return;
+    const designId = activeDesign.id;
+    const baseDefaults = getDefaultHalftoneSettings(kind);
+    setDesigns((prev) => prev.map((d) => (d.id === designId ? { ...d, kind } : d)));
+    setSettingsByDesign((prev) => {
+      const curr = prev[designId] ?? activeSettings;
+      return {
+        ...prev,
+        [designId]: {
+          ...baseDefaults,
+          enabled: curr.enabled,
+          lpi: curr.lpi,
+          angle: curr.angle,
+          dotShape: curr.dotShape,
+          hardAlphaDTF: curr.hardAlphaDTF,
+        },
+      };
+    });
+    setSoloLayerId(null);
+    setLayerOverridesByKey((prev) => {
+      const next = { ...prev };
+      delete next[`${designId}:white`];
+      delete next[`${designId}:black`];
+      return next;
+    });
+    const profileLabel =
+      kind === 'typographic-graphic'
+        ? 'Logo / Type separation'
+        : kind === 'shaded-illustration'
+          ? 'Shaded Ink halftone separation'
+          : 'Full-Color separation';
+    showToast(`Switched separation profile to ${profileLabel}`);
+  };
+
   const handleUploadDesign = (file: File) => {
     const objectUrl = URL.createObjectURL(file);
     const cleanName = file.name.replace(/\.[^.]+$/, '') || 'Uploaded_Design';
@@ -579,6 +619,7 @@ export default function App() {
         return;
       }
       ownedBlobUrlsRef.current.add(objectUrl);
+      const analysis = classifyUploadedArtwork(probe);
       const id = `custom-${Date.now()}`;
       const newDesign: DesignAsset = {
         id,
@@ -586,17 +627,17 @@ export default function App() {
         shortName: cleanName.slice(0, 24),
         fileSlug: cleanName.replace(/[^a-z0-9]+/gi, '_') || 'uploaded_design',
         sourceUrl: objectUrl,
-        kind: 'full-color',
+        kind: analysis.kind,
         defaultWidthInches: 10.0,
         notes: 'Custom uploaded artwork prepared for 300 DPI direct-to-film printing.',
         isCustomUpload: true,
-        preserveExactCanvas: true,
+        preserveExactCanvas: analysis.hasTransparency,
       };
 
       setDesigns((prev) => [...prev, newDesign]);
       setSettingsByDesign((prev) => ({
         ...prev,
-        [id]: getDefaultHalftoneSettings('full-color'),
+        [id]: getDefaultHalftoneSettings(analysis.kind),
       }));
       setWidthByDesign((prev) => ({ ...prev, [id]: 10.0 }));
       setGarmentSpecByDesign((prev) => ({ ...prev, [id]: { fit: 'standard', size: 'L' } }));
@@ -605,7 +646,13 @@ export default function App() {
       setPrepInteractive(createInitialPrepInteractiveState());
       setActiveDesignId(id);
       setWorkspaceTab('studio');
-      showToast(`Loaded "${cleanName}" for 300 DPI DTF preparation`);
+      const profileLabel =
+        analysis.kind === 'typographic-graphic'
+          ? 'Logo / Typography separation'
+          : analysis.kind === 'shaded-illustration'
+            ? 'Shaded Halftone separation'
+            : 'Full-Color DTF separation';
+      showToast(`Loaded "${cleanName}" with ${profileLabel}`);
     };
     probe.onerror = () => {
       URL.revokeObjectURL(objectUrl);
@@ -647,7 +694,7 @@ export default function App() {
     async (
       canvas: HTMLCanvasElement,
       toastLabel: string,
-      extra?: { vectorSvg?: string; targetDesignId?: string }
+      extra?: { vectorSvg?: string; targetDesignId?: string; forceFullColor?: boolean }
     ) => {
       const targetId = extra?.targetDesignId ?? activeDesign?.id;
       if (!targetId) return;
@@ -695,7 +742,7 @@ export default function App() {
               ? {
                   ...d,
                   sourceUrl: nextUrl,
-                  kind: 'full-color',
+                  kind: extra?.forceFullColor ? 'full-color' : d.kind,
                   preserveExactCanvas: true,
                   vectorSvg: extra?.vectorSvg ?? d.vectorSvg,
                 }
@@ -1135,6 +1182,7 @@ export default function App() {
     onDeleteDesign: handleDeleteDesign,
     variation,
     onChangeVariation: handleChangeVariation,
+    onChangeDesignKind: handleChangeDesignKind,
     settings: activeSettings,
     onChangeSettings: handleUpdateSettings,
     widthInches: activeWidthInches,

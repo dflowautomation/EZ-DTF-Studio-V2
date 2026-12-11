@@ -6,7 +6,12 @@ export type DotShape = 'circle' | 'ellipse' | 'diamond';
 
 export type BlackShirtTypographicStyle = 'inverted-white' | 'vivid-royal' | 'athletic-silver';
 
-export type BlackShirtIllustrationStyle = 'knockout-soft' | 'full-ink-halftone';
+export type BlackShirtIllustrationStyle =
+  | 'knockout-soft'
+  | 'full-ink-halftone'
+  | 'silver-tint-knockout';
+
+export type BlackShirtColorStyle = 'knockout-halftone' | 'vivid-lift' | 'crisp-white-silver';
 
 export type SurfacePreviewMode = 'garment' | 'transparency' | 'underbase' | 'original';
 
@@ -196,6 +201,8 @@ export interface HalftoneSettings {
   blackShirtTypographicStyle: BlackShirtTypographicStyle;
   /** Style adaptation for shaded illustration on black shirts */
   blackShirtIllustrationStyle: BlackShirtIllustrationStyle;
+  /** Style adaptation for full-color artwork on black shirts */
+  blackShirtColorStyle: BlackShirtColorStyle;
 }
 
 export interface PrintDimensions {
@@ -349,6 +356,7 @@ export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
       blackShirtKeyline: false,
       blackShirtTypographicStyle: 'inverted-white',
       blackShirtIllustrationStyle: 'knockout-soft',
+      blackShirtColorStyle: 'knockout-halftone',
     };
   }
   if (kind === 'full-color') {
@@ -364,6 +372,7 @@ export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
       blackShirtKeyline: false,
       blackShirtTypographicStyle: 'inverted-white',
       blackShirtIllustrationStyle: 'knockout-soft',
+      blackShirtColorStyle: 'knockout-halftone',
     };
   }
   return {
@@ -378,5 +387,6 @@ export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
     blackShirtKeyline: true,
     blackShirtTypographicStyle: 'inverted-white',
     blackShirtIllustrationStyle: 'knockout-soft',
+    blackShirtColorStyle: 'knockout-halftone',
   };
 }

@@ -1,5 +1,6 @@
 import type {
   DesignAsset,
+  DesignKind,
   DotShape,
   DtfRenderResult,
   GarmentVariation,
@@ -242,6 +243,202 @@ function computeExteriorBackgroundMask(
   return visited;
 }
 
+export interface ArtworkClassification {
+  kind: DesignKind;
+  hasTransparency: boolean;
+  hasWhiteBackground: boolean;
+}
+
+/**
+ * Classifies an uploaded artwork image into the best matching DTF separation profile
+ * ('full-color', 'shaded-illustration', or 'typographic-graphic') while preserving
+ * white-on-transparent logos as full-color with exact alpha bounds.
+ */
+export function classifyUploadedArtwork(img: HTMLImageElement): ArtworkClassification {
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (w <= 0 || h <= 0) {
+    return { kind: 'full-color', hasTransparency: false, hasWhiteBackground: false };
+  }
+  const scale = Math.min(1, 200 / Math.max(w, h));
+  const pw = Math.max(1, Math.round(w * scale));
+  const ph = Math.max(1, Math.round(h * scale));
+  const probe = createCanvas(pw, ph);
+  const ctx = probe.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    return { kind: 'full-color', hasTransparency: false, hasWhiteBackground: false };
+  }
+  ctx.drawImage(img, 0, 0, pw, ph);
+  const data = ctx.getImageData(0, 0, pw, ph).data;
+  const total = pw * ph;
+
+  let alphaBelow245 = 0;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] < 245) alphaBelow245++;
+  }
+  const hasTransparency = alphaBelow245 > total * 0.005;
+
+  const exteriorWhite = hasTransparency ? null : computeExteriorBackgroundMask(data, pw, ph, 234);
+  let exteriorWhiteCount = 0;
+  if (exteriorWhite) {
+    for (let i = 0; i < total; i++) {
+      if (exteriorWhite[i]) exteriorWhiteCount++;
+    }
+  }
+  const hasWhiteBackground = exteriorWhiteCount > total * 0.1;
+
+  let fgCount = 0;
+  let brightWhiteFg = 0;
+  let interiorWhitePixels = 0;
+  let vividPixels = 0;
+  let midtonePixels = 0;
+  let chromaSum = 0;
+  const hueBins = new Int32Array(12);
+
+  for (let i = 0; i < total; i++) {
+    if (exteriorWhite && exteriorWhite[i]) continue;
+    const o = i * 4;
+    if (data[o + 3] < 24) continue;
+
+    const r = data[o];
+    const g = data[o + 1];
+    const b = data[o + 2];
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const chroma = max - min;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+    fgCount++;
+    chromaSum += chroma;
+
+    if (lum > 235 && chroma < 20) brightWhiteFg++;
+    if (lum >= 224 && chroma < 24) interiorWhitePixels++;
+    if (lum >= 75 && lum <= 210) midtonePixels++;
+    if (chroma >= 42) vividPixels++;
+
+    if (chroma >= 40) {
+      let hue = 0;
+      if (max === r) {
+        hue = ((g - b) / chroma) % 6;
+      } else if (max === g) {
+        hue = (b - r) / chroma + 2;
+      } else {
+        hue = (r - g) / chroma + 4;
+      }
+      if (hue < 0) hue += 6;
+      const bin = Math.min(11, Math.floor(hue * 2));
+      hueBins[bin]++;
+    }
+  }
+
+  if (fgCount === 0) {
+    return { kind: 'full-color', hasTransparency, hasWhiteBackground };
+  }
+
+  // Keep white-on-transparent designs in full-color so exact alpha and bright white inks stay intact
+  if (hasTransparency && brightWhiteFg / fgCount > 0.45) {
+    return { kind: 'full-color', hasTransparency, hasWhiteBackground };
+  }
+
+  let activeHueBins = 0;
+  for (let b = 0; b < 12; b++) {
+    if (hueBins[b] / fgCount >= 0.035) activeHueBins++;
+  }
+  const meanChroma = chromaSum / fgCount;
+
+  if (
+    activeHueBins >= 2 ||
+    (vividPixels / fgCount > 0.28 && activeHueBins >= 1 && meanChroma > 36) ||
+    meanChroma > 52
+  ) {
+    return { kind: 'full-color', hasTransparency, hasWhiteBackground };
+  }
+
+  if (interiorWhitePixels / fgCount >= 0.1 || midtonePixels / fgCount >= 0.16) {
+    return { kind: 'shaded-illustration', hasTransparency, hasWhiteBackground };
+  }
+
+  return { kind: 'typographic-graphic', hasTransparency, hasWhiteBackground };
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${clamp(r)}${clamp(g)}${clamp(b)}`.toUpperCase();
+}
+
+/**
+ * Lifts dark chromatic colors and converts dark neutral blacks into crisp bright silver-white
+ * so dark-ink artwork reads vividly on dark garments.
+ */
+function liftColorForDarkGarment(r: number, g: number, b: number): [number, number, number] {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const chroma = max - min;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+  if (chroma < 22 && lum < 95) {
+    return [232, 238, 248];
+  }
+
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const maxN = max / 255;
+  const minN = min / 255;
+  const d = maxN - minN;
+
+  let h = 0;
+  let l = (maxN + minN) / 2;
+  let s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+
+  if (d > 0) {
+    if (maxN === rn) {
+      h = ((gn - bn) / d) % 6;
+    } else if (maxN === gn) {
+      h = (bn - rn) / d + 2;
+    } else {
+      h = (rn - gn) / d + 4;
+    }
+    if (h < 0) h += 6;
+  }
+
+  l = Math.min(0.88, Math.max(l, 0.46 + l * 0.25));
+  s = Math.min(1, s * 1.22);
+
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs((h % 2) - 1));
+  const m = l - c / 2;
+
+  let rOut = 0;
+  let gOut = 0;
+  let bOut = 0;
+  if (h < 1) {
+    rOut = c;
+    gOut = x;
+  } else if (h < 2) {
+    rOut = x;
+    gOut = c;
+  } else if (h < 3) {
+    gOut = c;
+    bOut = x;
+  } else if (h < 4) {
+    gOut = x;
+    bOut = c;
+  } else if (h < 5) {
+    rOut = x;
+    bOut = c;
+  } else {
+    rOut = c;
+    bOut = x;
+  }
+
+  return [
+    Math.max(0, Math.min(255, Math.round((rOut + m) * 255))),
+    Math.max(0, Math.min(255, Math.round((gOut + m) * 255))),
+    Math.max(0, Math.min(255, Math.round((bOut + m) * 255))),
+  ];
+}
+
 /**
  * Fast 2-pass Chamfer 3-4 distance transform computing approximate Euclidean
  * pixel distance from any 0-value pixel into a binary mask (1 = inside).
@@ -480,6 +677,14 @@ export async function renderDtfTransfer(params: {
   const cosA = Math.cos(angleRad);
   const sinA = Math.sin(angleRad);
 
+  let hasSrcAlpha = false;
+  for (let i = 3; i < src.length; i += 4) {
+    if (src[i] < 245) {
+      hasSrcAlpha = true;
+      break;
+    }
+  }
+
   const layersList: InternalLayerDef[] = [];
   let artworkPixelCount = 0;
   let halftonedDarkPixels = 0;
@@ -488,38 +693,78 @@ export async function renderDtfTransfer(params: {
   if (design.kind === 'full-color') {
     // ------------------------------------------------------------------
     // DESIGN TYPE 3: FULL-COLOR DTF ARTWORK (Uploaded color graphics & prep-edited art)
-    // Preserves true RGB colors & transparency while applying optional hard 1-bit DTF alpha,
-    // soft-hand dark halftone ventilation, and optional black-shirt separation contour.
+    // Automatically knocks out opaque white backgrounds, protects sharp edges, applies soft-hand
+    // dark halftone ventilation, and adapts across 3 dark-shirt ink modes.
     // ------------------------------------------------------------------
+    const exteriorWhite =
+      !hasSrcAlpha && !design.preserveExactCanvas
+        ? computeExteriorBackgroundMask(src, w, h, 234)
+        : null;
     const fgMask = new Uint8Array(totalPixels);
     const darkMask = new Uint8Array(totalPixels);
-    const darkThreshLum = Math.round(((100 - settings.darkThreshold) / 100) * 120) + 12;
+    const darkThreshLum = Math.round(((100 - settings.darkThreshold) / 100) * 145) + 18;
 
     for (let i = 0; i < totalPixels; i++) {
+      if (exteriorWhite && exteriorWhite[i]) continue;
       const o = i * 4;
       const a = src[o + 3];
       const alphaOut = settings.hardAlphaDTF ? (a >= 128 ? 255 : 0) : a;
       if (alphaOut <= 8) continue;
-
       fgMask[i] = 1;
+    }
+
+    if (exteriorWhite) {
+      const inwardDist = computeDistanceField(fgMask, w, h, 3);
+      for (let i = 0; i < totalPixels; i++) {
+        if (!fgMask[i] || inwardDist[i] > 1.2) continue;
+        const o = i * 4;
+        const r = src[o];
+        const g = src[o + 1];
+        const b = src[o + 2];
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+        if (lum > 195 && chroma < 24) {
+          fgMask[i] = 0;
+        }
+      }
+    }
+
+    let lumSum = 0;
+    for (let i = 0; i < totalPixels; i++) {
+      if (!fgMask[i]) continue;
+      const o = i * 4;
+      const a = src[o + 3];
+      const alphaOut = settings.hardAlphaDTF ? (a >= 128 ? 255 : 0) : a;
       artworkPixelCount++;
       const lum = 0.299 * src[o] + 0.587 * src[o + 1] + 0.114 * src[o + 2];
+      lumSum += lum;
       if (lum < darkThreshLum && alphaOut >= 180) {
         darkMask[i] = 1;
       }
     }
+    const meanFgLum = artworkPixelCount > 0 ? lumSum / artworkPixelCount : 128;
 
     const edgeProtectPx = Math.max(
       2,
       (settings.protectFineEdges ? 0.08 : 0.025) * workingPpi
     );
     const transitionBandPx = Math.max(2, 0.045 * workingPpi);
-    const darkDist = settings.enabled
-      ? computeDistanceField(darkMask, w, h, Math.ceil(edgeProtectPx + transitionBandPx + 4))
-      : null;
+    const maxInteriorDist = Math.ceil(edgeProtectPx + transitionBandPx + 4);
+    const darkDist = settings.enabled ? computeDistanceField(darkMask, w, h, maxInteriorDist) : null;
+    const fgDist =
+      variation === 'black' &&
+        (settings.blackShirtColorStyle === 'vivid-lift' ||
+          settings.blackShirtColorStyle === 'crisp-white-silver')
+        ? computeDistanceField(fgMask, w, h, maxInteriorDist)
+        : null;
     interiorMaskForMetrics = fgMask;
 
-    const needKeyline = variation === 'black' && settings.blackShirtKeyline;
+    const colorStyle = variation === 'black' ? settings.blackShirtColorStyle : null;
+    const isKnockout = colorStyle === 'knockout-halftone';
+    const isVividLift = colorStyle === 'vivid-lift';
+    const isWhiteSilver = colorStyle === 'crisp-white-silver';
+    const needKeyline = variation === 'black' && (settings.blackShirtKeyline || isVividLift);
+
     let outerDist: Float32Array | null = null;
     const keylinePx = Math.max(2, 0.042 * workingPpi);
     if (needKeyline) {
@@ -537,20 +782,89 @@ export async function renderDtfTransfer(params: {
       needKeyline,
       byteLength
     );
+    const layerBlackKnockout = makeLayerDef(
+      'color-black-knockout',
+      'Deep Black Knockout (Shirt Fabric)',
+      'Off by default on black shirts so black cotton forms deep dark fills cleanly',
+      '#14171F',
+      true,
+      false,
+      byteLength
+    );
+    const layerWhiteKnockout = makeLayerDef(
+      'color-white-knockout',
+      'White Highlights (Shirt Knockout)',
+      'Off by default on white shirts so white cotton forms highlights with zero white ink',
+      '#FFFFFF',
+      false,
+      false,
+      byteLength
+    );
+    const layerWhiteHighlights = makeLayerDef(
+      'color-white-highlights',
+      'White Base & Highlights',
+      'Opaque bright white DTF ink for white artwork highlights on dark fabric',
+      '#FFFFFF',
+      false,
+      true,
+      byteLength
+    );
+    const layerLightHalftone = makeLayerDef(
+      'color-light-halftone',
+      'Neutral Shading — 45° Halftone',
+      'Midtone neutral grays converted into crisp 45° halftone dots tapering into white cotton',
+      '#181B22',
+      true,
+      true,
+      byteLength
+    );
+    const layerMidtoneHalftone = makeLayerDef(
+      'color-midtone-halftone',
+      'Midtone Silver-Slate — 45° Halftone',
+      'Tonal highlights and shadows converted into crisp 45° silver-slate halftone dots',
+      '#94A3B8',
+      true,
+      true,
+      byteLength
+    );
     const layerDarkHalftone = makeLayerDef(
       'color-dark-halftone',
-      'Heavy Dark Fills — Soft-Hand Halftone',
-      'Large dark color fills ventilated with angled halftone dots for breathable fabric feel',
-      '#1E2430',
+      isKnockout
+        ? 'Midtone & Shadow Transition — 45° Halftone'
+        : isVividLift
+          ? 'Lifted Heavy Fills — Soft-Hand Halftone'
+          : isWhiteSilver
+            ? 'Heavy White Fill — Soft-Hand Halftone'
+            : 'Heavy Dark Fills — Soft-Hand Halftone',
+      isKnockout
+        ? 'Midtone highlights & transition shadows tapered via 45° halftone dots onto dark cotton'
+        : isVividLift
+          ? 'Color-lifted heavy fills ventilated with angled halftone dots for breathable fabric feel'
+          : isWhiteSilver
+            ? 'Large white fills ventilated with angled halftone dots for soft dark-garment hand'
+            : 'Large dark color fills ventilated with angled halftone dots for breathable fabric feel',
+      isKnockout ? '#E2E8F0' : isVividLift ? '#3B82F6' : isWhiteSilver ? '#F4F7FC' : '#1E2430',
       true,
       true,
       byteLength
     );
     const layerColorArtwork = makeLayerDef(
       'color-primary-artwork',
-      'Full-Color Artwork & Crisp Edges',
-      'True-color DTF graphic with protected sharp edges and transparent knockouts',
-      '#3B82F6',
+      isKnockout
+        ? 'Vibrant Color Artwork & Crisp Edges'
+        : isVividLift
+          ? 'Vivid Lifted Artwork & Edges'
+          : isWhiteSilver
+            ? 'Crisp White Detail & Edges'
+            : 'Full-Color Artwork & Crisp Edges',
+      isKnockout
+        ? 'Vibrant true-color DTF ink with protected crisp edges over dark-shirt halftone knockouts'
+        : isVividLift
+          ? 'Dark-garment lifted RGB colors with sharp typography and linework protection'
+          : isWhiteSilver
+            ? 'Crisp DTF white ink details and fine outlines adapted for black fabric'
+            : 'True-color DTF graphic with protected sharp edges and transparent knockouts',
+      isVividLift ? '#60A5FA' : isWhiteSilver ? '#F4F7FC' : '#3B82F6',
       false,
       true,
       byteLength
@@ -577,38 +891,202 @@ export async function renderDtfTransfer(params: {
         const a = settings.hardAlphaDTF ? (src[o + 3] >= 128 ? 255 : 0) : src[o + 3];
         if (a <= 8) continue;
 
-        if (settings.enabled && darkDist && darkMask[i] && darkDist[i] > edgeProtectPx) {
-          halftonedDarkPixels++;
-          const ramp = Math.min(1, (darkDist[i] - edgeProtectPx) / transitionBandPx);
-          const targetDensity = 0.92 - ramp * (0.92 - interiorInkDensity);
-          if (sampleHalftoneInk(x, y, targetDensity, cellPx, cosA, sinA, settings.dotShape)) {
-            writePixel(layerDarkHalftone, o, r, g, b, a);
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+
+        if (isKnockout) {
+          if (chroma < 28 && lum >= 226) {
+            writePixel(layerWhiteHighlights, o, 255, 255, 255, a);
+          } else if (chroma < 32 && lum >= darkThreshLum) {
+            const t = (lum - darkThreshLum) / Math.max(1, 226 - darkThreshLum);
+            const whiteDensity = Math.pow(t, 0.88);
+            halftonedDarkPixels++;
+            if (!settings.enabled) {
+              const alphaWhite = Math.round(whiteDensity * a);
+              writePixel(
+                layerDarkHalftone,
+                o,
+                250,
+                252,
+                255,
+                settings.hardAlphaDTF ? (alphaWhite > 120 ? 255 : 0) : alphaWhite
+              );
+            } else if (sampleHalftoneInk(x, y, whiteDensity, cellPx, cosA, sinA, settings.dotShape)) {
+              writePixel(layerDarkHalftone, o, 250, 252, 255, settings.hardAlphaDTF ? 255 : a);
+            }
+          } else if (chroma < 38 && lum < darkThreshLum) {
+            halftonedDarkPixels++;
+            if (
+              !settings.enabled ||
+              !darkDist ||
+              darkDist[i] <= edgeProtectPx ||
+              sampleHalftoneInk(x, y, interiorInkDensity, cellPx, cosA, sinA, settings.dotShape)
+            ) {
+              writePixel(layerBlackKnockout, o, r, g, b, a);
+            }
+          } else if (lum < darkThreshLum + 55) {
+            halftonedDarkPixels++;
+            const t = Math.max(
+              0,
+              Math.min(1, (lum - darkThreshLum * 0.4) / Math.max(1, darkThreshLum * 0.6 + 55))
+            );
+            const colorDensity = 0.1 + Math.pow(t, 0.85) * (0.94 - 0.1);
+            const [lr, lg, lb] = liftColorForDarkGarment(r, g, b);
+            const cr = Math.round(r * 0.6 + lr * 0.4);
+            const cg = Math.round(g * 0.6 + lg * 0.4);
+            const cb = Math.round(b * 0.6 + lb * 0.4);
+            if (!settings.enabled) {
+              const alphaShadow = Math.round(colorDensity * a);
+              writePixel(
+                layerDarkHalftone,
+                o,
+                cr,
+                cg,
+                cb,
+                settings.hardAlphaDTF ? (alphaShadow >= 128 ? 255 : 0) : alphaShadow
+              );
+            } else if (sampleHalftoneInk(x, y, colorDensity, cellPx, cosA, sinA, settings.dotShape)) {
+              writePixel(layerDarkHalftone, o, cr, cg, cb, settings.hardAlphaDTF ? 255 : a);
+            }
+          } else if (settings.enabled && darkDist && darkMask[i] && darkDist[i] > edgeProtectPx) {
+            halftonedDarkPixels++;
+            const ramp = Math.min(1, (darkDist[i] - edgeProtectPx) / transitionBandPx);
+            const targetDensity = 0.92 - ramp * (0.92 - interiorInkDensity);
+            if (sampleHalftoneInk(x, y, targetDensity, cellPx, cosA, sinA, settings.dotShape)) {
+              writePixel(layerDarkHalftone, o, r, g, b, a);
+            }
+          } else {
+            writePixel(layerColorArtwork, o, r, g, b, a);
+          }
+        } else if (isVividLift) {
+          const [lr, lg, lb] = liftColorForDarkGarment(r, g, b);
+          const inHeavyFill = Boolean(
+            settings.enabled && fgDist && fgDist[i] > edgeProtectPx && (darkMask[i] || lum < 165)
+          );
+          if (inHeavyFill && fgDist) {
+            halftonedDarkPixels++;
+            const ramp = Math.min(1, (fgDist[i] - edgeProtectPx) / transitionBandPx);
+            const targetDensity = 0.92 - ramp * (0.92 - interiorInkDensity);
+            if (sampleHalftoneInk(x, y, targetDensity, cellPx, cosA, sinA, settings.dotShape)) {
+              writePixel(layerDarkHalftone, o, lr, lg, lb, a);
+            }
+          } else {
+            writePixel(layerColorArtwork, o, lr, lg, lb, a);
+          }
+        } else if (isWhiteSilver) {
+          const useWhiteInk = meanFgLum < 175 ? lum < 145 : lum >= 185;
+          if (useWhiteInk) {
+            if (settings.enabled && fgDist && fgDist[i] > edgeProtectPx) {
+              halftonedDarkPixels++;
+              const ramp = Math.min(1, (fgDist[i] - edgeProtectPx) / transitionBandPx);
+              const targetDensity = 0.9 - ramp * (0.9 - interiorInkDensity);
+              if (sampleHalftoneInk(x, y, targetDensity, cellPx, cosA, sinA, settings.dotShape)) {
+                writePixel(layerDarkHalftone, o, 244, 247, 252, settings.hardAlphaDTF ? 255 : a);
+              }
+            } else {
+              writePixel(layerColorArtwork, o, 244, 247, 252, a);
+            }
+          } else {
+            halftonedDarkPixels++;
+            const density =
+              meanFgLum < 175
+                ? 0.18 + Math.min(1, Math.max(0, (255 - lum) / 110)) * (0.85 - 0.18)
+                : 0.14 + Math.min(1, Math.max(0, lum / 185)) * (0.86 - 0.14);
+            if (!settings.enabled) {
+              const alphaSilver = Math.round(density * a);
+              writePixel(
+                layerMidtoneHalftone,
+                o,
+                148,
+                163,
+                184,
+                settings.hardAlphaDTF ? (alphaSilver >= 120 ? 255 : 0) : alphaSilver
+              );
+            } else if (sampleHalftoneInk(x, y, density, cellPx, cosA, sinA, settings.dotShape)) {
+              writePixel(layerMidtoneHalftone, o, 148, 163, 184, settings.hardAlphaDTF ? 255 : a);
+            }
           }
         } else {
-          writePixel(layerColorArtwork, o, r, g, b, a);
+          // White Shirt: knock out interior white highlights cleanly to cotton, halftone neutral shading,
+          // ventilate heavy dark fills, and keep chromatic ink & crisp edges sharp.
+          if (chroma < 28 && lum >= 228) {
+            writePixel(layerWhiteKnockout, o, 255, 255, 255, a);
+            if (lum < 236) {
+              const darkness = (236 - lum) / Math.max(1, 236 - darkThreshLum);
+              const inkDensity = Math.min(0.94, Math.pow(darkness, 0.92) * 0.92);
+              halftonedDarkPixels++;
+              if (!settings.enabled) {
+                const alphaShade = Math.round(inkDensity * a);
+                writePixel(
+                  layerLightHalftone,
+                  o,
+                  22,
+                  25,
+                  31,
+                  settings.hardAlphaDTF ? (alphaShade > 100 ? 255 : 0) : alphaShade
+                );
+              } else if (sampleHalftoneInk(x, y, inkDensity, cellPx, cosA, sinA, settings.dotShape)) {
+                writePixel(layerLightHalftone, o, 22, 25, 31, settings.hardAlphaDTF ? 255 : a);
+              }
+            }
+          } else if (chroma < 28 && lum >= darkThreshLum && lum < 236) {
+            const darkness = (236 - lum) / Math.max(1, 236 - darkThreshLum);
+            const inkDensity = Math.min(0.94, Math.pow(darkness, 0.92) * 0.92);
+            halftonedDarkPixels++;
+            if (!settings.enabled) {
+              const alphaShade = Math.round(inkDensity * a);
+              writePixel(
+                layerLightHalftone,
+                o,
+                22,
+                25,
+                31,
+                settings.hardAlphaDTF ? (alphaShade > 100 ? 255 : 0) : alphaShade
+              );
+            } else if (sampleHalftoneInk(x, y, inkDensity, cellPx, cosA, sinA, settings.dotShape)) {
+              writePixel(layerLightHalftone, o, 22, 25, 31, settings.hardAlphaDTF ? 255 : a);
+            }
+          } else if (settings.enabled && darkDist && darkMask[i] && darkDist[i] > edgeProtectPx) {
+            halftonedDarkPixels++;
+            const ramp = Math.min(1, (darkDist[i] - edgeProtectPx) / transitionBandPx);
+            const targetDensity = 0.92 - ramp * (0.92 - interiorInkDensity);
+            if (sampleHalftoneInk(x, y, targetDensity, cellPx, cosA, sinA, settings.dotShape)) {
+              writePixel(layerDarkHalftone, o, r, g, b, a);
+            }
+          } else {
+            writePixel(layerColorArtwork, o, r, g, b, a);
+          }
         }
       }
     }
 
     if (needKeyline) layersList.push(layerKeyline);
-    layersList.push(layerDarkHalftone, layerColorArtwork);
+    if (isKnockout) {
+      layersList.push(layerWhiteHighlights, layerDarkHalftone, layerColorArtwork, layerBlackKnockout);
+    } else if (isWhiteSilver) {
+      layersList.push(layerMidtoneHalftone, layerDarkHalftone, layerColorArtwork);
+    } else if (variation === 'white') {
+      layersList.push(layerWhiteKnockout, layerLightHalftone, layerDarkHalftone, layerColorArtwork);
+    } else {
+      layersList.push(layerDarkHalftone, layerColorArtwork);
+    }
   } else if (design.kind === 'typographic-graphic') {
     // ------------------------------------------------------------------
-    // DESIGN TYPE 1: TYPOGRAPHIC / BRAND MARK (Happy Movers Group 2026->2027)
+    // DESIGN TYPE 1: TYPOGRAPHIC / BRAND MARK (Happy Movers Group + Uploaded Graphic Marks)
     // ------------------------------------------------------------------
-    // Separate pixels cleanly into:
-    //  1. Dark Navy Ink (HAPPY MOVERS GROUP, 202, 7, left loading bar fill)
-    //     -> split via distance transform into:
-    //        (a) Crisp Outlines & Fine Text (razor sharp)
-    //        (b) Heavy Dark Fill — Soft-Hand Halftone (breathable angled halftone dots)
-    //  2. Secondary Light Grey Elements (6 + right loading bar track)
-    //  3. Interior Bar Text Knockout / Highlight ("LOADING......." inside bar)
-    //  4. Optional Outer Separation Keyline (for Vivid Royal on Black Shirt)
-
     const darkMask = new Uint8Array(totalPixels);
     const greyMask = new Uint8Array(totalPixels);
     const foregroundMask = new Uint8Array(totalPixels);
     const alphaStrength = new Float32Array(totalPixels);
+
+    let darkR = 0;
+    let darkG = 0;
+    let darkB = 0;
+    let darkCount = 0;
+    let greyR = 0;
+    let greyG = 0;
+    let greyB = 0;
+    let greyCount = 0;
 
     for (let i = 0; i < totalPixels; i++) {
       const o = i * 4;
@@ -621,14 +1099,18 @@ export async function renderDtfTransfer(params: {
       const blueLead = b - (r + g) * 0.5;
       const distWhite = Math.hypot(255 - r, 255 - g, 255 - b);
 
-      if (lum > 240 && distWhite < 22) {
-        continue;
-      }
-
-      // Smooth ramp out of white background to eliminate JPEG mosquito noise
-      let a = Math.min(1, Math.max(0, (distWhite - 18) / 26)) * (srcAlpha / 255);
-      if (settings.hardAlphaDTF) {
-        a = a >= 0.42 ? 1 : 0;
+      let a: number;
+      if (hasSrcAlpha) {
+        a = settings.hardAlphaDTF ? (srcAlpha >= 128 ? 1 : 0) : srcAlpha / 255;
+      } else {
+        if (lum > 240 && distWhite < 22) {
+          continue;
+        }
+        // Smooth ramp out of white background to eliminate JPEG mosquito noise
+        a = Math.min(1, Math.max(0, (distWhite - 18) / 26)) * (srcAlpha / 255);
+        if (settings.hardAlphaDTF) {
+          a = a >= 0.42 ? 1 : 0;
+        }
       }
       if (a <= 0.02) continue;
 
@@ -636,16 +1118,23 @@ export async function renderDtfTransfer(params: {
       foregroundMask[i] = 1;
       artworkPixelCount++;
 
-      // Classify dark navy vs cool light grey ("6" & right loading bar track)
+      // Classify dark primary ink vs lighter secondary elements
       if (lum < 158 || (blueLead > 16 && lum < 210)) {
         darkMask[i] = 1;
+        darkR += r;
+        darkG += g;
+        darkB += b;
+        darkCount++;
       } else {
         greyMask[i] = 1;
+        greyR += r;
+        greyG += g;
+        greyB += b;
+        greyCount++;
       }
     }
 
-    // Distance field inside dark ink to protect thin strokes ("HAPPY MOVERS GROUP",
-    // thin borders around "LOADING.......", and crisp perimeter of "202" / "7")
+    // Distance field inside dark ink to protect thin strokes and crisp perimeters
     const edgeProtectInches = settings.protectFineEdges ? 0.095 : 0.025;
     const edgeProtectPx = Math.max(2, edgeProtectInches * workingPpi);
     const transitionBandPx = Math.max(2, 0.055 * workingPpi);
@@ -656,10 +1145,11 @@ export async function renderDtfTransfer(params: {
       Math.ceil(edgeProtectPx + transitionBandPx + 4)
     );
 
+    const isBuiltinMovers = design.id === 'happy-movers';
     // Detect enclosed interior white text inside the bottom loading bar ("LOADING.......")
-    const exteriorWhite = computeExteriorBackgroundMask(src, w, h, 224);
     const barTextMask = new Uint8Array(totalPixels);
-    if (design.id === 'happy-movers') {
+    if (isBuiltinMovers) {
+      const exteriorWhite = computeExteriorBackgroundMask(src, w, h, 224);
       const barMinY = Math.floor(h * 0.76);
       const barMaxY = Math.floor(h * 0.96);
       const barMaxX = Math.floor(w * 0.65);
@@ -687,11 +1177,24 @@ export async function renderDtfTransfer(params: {
       keylineDist = computeDistanceField(invFg, w, h, Math.ceil(keylineWidthPx + 2));
     }
 
+    const sampledPrimary: [number, number, number] =
+      !isBuiltinMovers && darkCount > 0
+        ? [Math.round(darkR / darkCount), Math.round(darkG / darkCount), Math.round(darkB / darkCount)]
+        : isBuiltinMovers
+          ? [27, 40, 92]
+          : [24, 28, 36];
+    const sampledSecondary: [number, number, number] =
+      !isBuiltinMovers && greyCount > 0
+        ? [Math.round(greyR / greyCount), Math.round(greyG / greyCount), Math.round(greyB / greyCount)]
+        : isBuiltinMovers
+          ? [206, 211, 218]
+          : [176, 184, 196];
+
     // Determine exact ink colors for White Shirt vs Black Shirt variation
-    let primaryRgb: [number, number, number] = [27, 40, 92]; // Deep brand navy #1B285C
-    let primaryHex = '#1B285C';
-    let secondaryRgb: [number, number, number] = [206, 211, 218]; // Clean cool grey #CED3DA
-    let secondaryHex = '#CED3DA';
+    let primaryRgb: [number, number, number] = sampledPrimary;
+    let primaryHex = rgbToHex(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+    let secondaryRgb: [number, number, number] = sampledSecondary;
+    let secondaryHex = rgbToHex(secondaryRgb[0], secondaryRgb[1], secondaryRgb[2]);
     let showBarHighlight = false;
     let barHighlightRgb: [number, number, number] = [255, 255, 255];
 
@@ -701,13 +1204,19 @@ export async function renderDtfTransfer(params: {
         primaryHex = '#F4F7FC';
         secondaryRgb = [138, 148, 166]; // Cool Metallic Slate #8A94A6
         secondaryHex = '#8A94A6';
-        showBarHighlight = false; // Black shirt fabric creates razor-sharp "LOADING......." knockout!
+        showBarHighlight = false;
       } else if (settings.blackShirtTypographicStyle === 'vivid-royal') {
-        primaryRgb = [59, 114, 246]; // Vibrant Royal Blue #3B72F6
-        primaryHex = '#3B72F6';
+        const primaryChroma =
+          Math.max(sampledPrimary[0], sampledPrimary[1], sampledPrimary[2]) -
+          Math.min(sampledPrimary[0], sampledPrimary[1], sampledPrimary[2]);
+        primaryRgb =
+          !isBuiltinMovers && primaryChroma >= 28
+            ? liftColorForDarkGarment(sampledPrimary[0], sampledPrimary[1], sampledPrimary[2])
+            : [59, 114, 246]; // Vibrant Royal Blue #3B72F6
+        primaryHex = rgbToHex(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
         secondaryRgb = [214, 220, 230]; // Bright Silver #D6DCE6
         secondaryHex = '#D6DCE6';
-        showBarHighlight = true; // White "LOADING......." letters inside blue bar
+        showBarHighlight = isBuiltinMovers;
         barHighlightRgb = [255, 255, 255];
       } else {
         // athletic-silver
@@ -730,8 +1239,16 @@ export async function renderDtfTransfer(params: {
     );
     const layerSecondary = makeLayerDef(
       'secondary-grey',
-      variation === 'white' ? 'Secondary Cool Grey (6 & Track)' : 'Secondary Silver-Slate (6 & Track)',
-      'Separated light numeral "6" and loading bar track',
+      isBuiltinMovers
+        ? variation === 'white'
+          ? 'Secondary Cool Grey (6 & Track)'
+          : 'Secondary Silver-Slate (6 & Track)'
+        : variation === 'white'
+          ? 'Secondary Light Highlights & Accents'
+          : 'Secondary Silver-Slate Accents',
+      isBuiltinMovers
+        ? 'Separated light numeral "6" and loading bar track'
+        : 'Separated lighter ink accents and midtone elements',
       secondaryHex,
       false,
       true,
@@ -749,7 +1266,9 @@ export async function renderDtfTransfer(params: {
     const layerFineDetail = makeLayerDef(
       'crisp-typography',
       'Crisp Typography & Outer Edges',
-      'Protected razor-sharp lettering (HAPPY MOVERS GROUP) and solid numeral rims',
+      isBuiltinMovers
+        ? 'Protected razor-sharp lettering (HAPPY MOVERS GROUP) and solid numeral rims'
+        : 'Protected razor-sharp lettering and solid stroke rims',
       primaryHex,
       false,
       true,
@@ -828,25 +1347,17 @@ export async function renderDtfTransfer(params: {
     if (layerBarText.inkPixels > 0) layersList.push(layerBarText);
   } else {
     // ------------------------------------------------------------------
-    // DESIGN TYPE 2: SHADED ILLUSTRATION (Twin Laughing Masks)
+    // DESIGN TYPE 2: SHADED ILLUSTRATION (Twin Laughing Masks + Uploaded Shaded Art)
     // ------------------------------------------------------------------
-    // Exterior white background is 100% transparent via BFS flood-fill from borders.
-    // Interior pixels are separated into true independent DTF layers:
-    //  1. Outer White Separation Contour (Black Shirt optional)
-    //  2. Interior White Mask Highlights (transparent knockout on White Shirt; solid white ink on Black Shirt)
-    //  3. Midtone Cheek/Forehead Shading — 45 deg Halftone Dots (zero muddy semi-transparency!)
-    //  4. Deep Mouths & Shadow Recesses — Soft-Hand Halftone (breathable dark dots on White Shirt;
-    //     fabric-knockout halftone on Black Shirt so black cotton shows through the laughing mouths!)
-    //  5. Crisp Ink Linework (eyebrows, eye slits, mask contours)
-
-    const exteriorWhite = computeExteriorBackgroundMask(src, w, h, 232);
+    const isBuiltinMasks = design.id === 'twin-masks';
+    const exteriorWhite = hasSrcAlpha ? null : computeExteriorBackgroundMask(src, w, h, 232);
     const interiorMask = new Uint8Array(totalPixels);
     const deepDarkMask = new Uint8Array(totalPixels);
 
     // De-fringe 1px bright anti-aliased halo touching exterior white so Black Shirt has zero white crust
     const darkThreshLum = Math.round(((100 - settings.darkThreshold) / 100) * 145) + 18; // ~55-75 default
     for (let i = 0; i < totalPixels; i++) {
-      if (exteriorWhite[i]) continue;
+      if (exteriorWhite && exteriorWhite[i]) continue;
       const o = i * 4;
       if (src[o + 3] < 16) continue;
       const lum = 0.299 * src[o] + 0.587 * src[o + 1] + 0.114 * src[o + 2];
@@ -858,7 +1369,7 @@ export async function renderDtfTransfer(params: {
     }
     interiorMaskForMetrics = interiorMask;
 
-    // Compute distance inside deep black areas to distinguish bold thin outlines vs wide mouth fills
+    // Compute distance inside deep black areas to distinguish bold thin outlines vs wide fills
     const lineProtectPx = Math.max(
       1.8,
       (settings.protectFineEdges ? 0.068 : 0.022) * workingPpi
@@ -882,15 +1393,27 @@ export async function renderDtfTransfer(params: {
     }
 
     // Also compute 1-2px inward distance from exterior to clean outer edge anti-alias fringe
-    const inwardDist = computeDistanceField(interiorMask, w, h, 4);
+    const inwardDist = exteriorWhite ? computeDistanceField(interiorMask, w, h, 4) : null;
 
+    const isBlackSilverKnockout =
+      variation === 'black' && settings.blackShirtIllustrationStyle === 'silver-tint-knockout';
     const isBlackSoftKnockout =
-      variation === 'black' && settings.blackShirtIllustrationStyle === 'knockout-soft';
+      variation === 'black' &&
+      (settings.blackShirtIllustrationStyle === 'knockout-soft' || isBlackSilverKnockout);
+
+    const knockoutHighlightRgb: [number, number, number] = isBlackSilverKnockout
+      ? [214, 222, 234]
+      : [255, 255, 255];
+    const knockoutHalftoneRgb: [number, number, number] = isBlackSilverKnockout
+      ? [176, 186, 202]
+      : [250, 252, 255];
 
     const layerOuterKeyline = makeLayerDef(
       'mask-outer-keyline',
       'Outer White Silhouette Contour',
-      'Subtle bright trim framing the masks cleanly against black fabric',
+      isBuiltinMasks
+        ? 'Subtle bright trim framing the masks cleanly against black fabric'
+        : 'Subtle bright trim framing the illustration cleanly against black fabric',
       '#F8FAFC',
       false,
       needKeyline,
@@ -900,24 +1423,36 @@ export async function renderDtfTransfer(params: {
       'mask-highlights',
       variation === 'white'
         ? 'Interior White Highlights (Optional)'
-        : 'Mask White Base & Highlights',
+        : isBlackSilverKnockout
+          ? 'Silver-White Base & Highlights'
+          : isBuiltinMasks
+            ? 'Mask White Base & Highlights'
+            : 'White Ink Base & Highlights',
       variation === 'white'
         ? 'Off by default on white shirts so cotton forms the highlights with zero white ink'
-        : 'Opaque bright white DTF ink for mask faces and bright specular highlights',
-      '#FFFFFF',
+        : isBlackSilverKnockout
+          ? 'Athletic metallic silver-white highlights for soft dark-garment transfers'
+          : isBuiltinMasks
+            ? 'Opaque bright white DTF ink for mask faces and bright specular highlights'
+            : 'Opaque bright white DTF ink for bright highlights and solid fills',
+      isBlackSilverKnockout ? '#D6DEE8' : '#FFFFFF',
       false,
       variation === 'black',
       byteLength
     );
     const layerMidtoneHalftone = makeLayerDef(
       'mask-midtone-halftone',
+      isBlackSilverKnockout
+        ? 'Shading Transition — Silver Halftone'
+        : isBlackSoftKnockout
+          ? 'Shading Transition — Halftoned White'
+          : isBuiltinMasks
+            ? 'Midtone Cheek & Brow Shading — Halftone'
+            : 'Midtone Shading — 45° Halftone',
       isBlackSoftKnockout
-        ? 'Shading Transition — Halftoned White'
-        : 'Midtone Cheek & Brow Shading — Halftone',
-      isBlackSoftKnockout
-        ? 'White ink tapers via 45° halftone dots so black cotton naturally creates the shading'
+        ? 'Ink tapers via 45° halftone dots so black cotton naturally creates the shading'
         : 'Smooth tonal shading converted into crisp 45° DTF halftone dots with transparent gaps',
-      isBlackSoftKnockout ? '#F4F6FA' : '#181B22',
+      isBlackSilverKnockout ? '#B0BAC9' : isBlackSoftKnockout ? '#F4F6FA' : '#181B22',
       true,
       true,
       byteLength
@@ -925,11 +1460,15 @@ export async function renderDtfTransfer(params: {
     const layerDarkHalftone = makeLayerDef(
       'mask-dark-halftone',
       isBlackSoftKnockout
-        ? 'Mouths & Deep Shadows — Fabric Knockout'
-        : 'Deep Shadows & Mouths — Soft-Hand Halftone',
+        ? isBuiltinMasks
+          ? 'Mouths & Deep Shadows — Fabric Knockout'
+          : 'Deep Shadows — Fabric Knockout'
+        : isBuiltinMasks
+          ? 'Deep Shadows & Mouths — Soft-Hand Halftone'
+          : 'Deep Shadows — Soft-Hand Halftone',
       isBlackSoftKnockout
         ? 'Black shirt fabric shows through deep shadows; light dot edge accent only'
-        : 'Heavy black laughing mouths ventilated with soft-hand halftone dots for flexible feel',
+        : 'Heavy dark areas ventilated with soft-hand halftone dots for flexible feel',
       isBlackSoftKnockout ? '#2A2F3A' : '#111318',
       true,
       !isBlackSoftKnockout,
@@ -938,11 +1477,13 @@ export async function renderDtfTransfer(params: {
     const layerLinework = makeLayerDef(
       'mask-linework',
       isBlackSoftKnockout
-        ? 'Facial Linework (Shirt Knockout)'
+        ? isBuiltinMasks
+          ? 'Facial Linework (Shirt Knockout)'
+          : 'Deep Linework (Shirt Knockout)'
         : 'Crisp Ink Linework & Outlines',
       isBlackSoftKnockout
-        ? 'Knocked out by default on black shirts so black fabric draws brows, eyes, and rims cleanly'
-        : 'Protected crisp black outlines, eyebrows, nose contours, and outer frame',
+        ? 'Knocked out by default on black shirts so black fabric draws dark lines and rims cleanly'
+        : 'Protected crisp black outlines and fine dark contours',
       '#0E1015',
       false,
       !isBlackSoftKnockout,
@@ -971,21 +1512,28 @@ export async function renderDtfTransfer(params: {
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
         // De-fringe: pixels right on the outer silhouette boundary that are bright JPEG blur
-        if (inwardDist[i] <= 1.2 && lum > 175) {
+        if (inwardDist && inwardDist[i] <= 1.2 && lum > 175) {
           continue;
         }
 
         if (isBlackSoftKnockout) {
           // ----------------------------------------------------------
           // BLACK SHIRT SOFT-KNOCKOUT MODE (Industry-Best DTF Technique)
-          // Bright highlights -> solid white ink
-          // Midtone shading -> white ink halftone dots shrinking into transparent black-shirt gaps
+          // Bright highlights -> solid white or silver-white ink
+          // Midtone shading -> halftone dots shrinking into transparent black-shirt gaps
           // Deep black mouths & outlines -> transparent knockout (black cotton shows through!)
           // ----------------------------------------------------------
           if (lum >= 228) {
-            writePixel(layerWhiteHighlights, o, 255, 255, 255, 255);
+            writePixel(
+              layerWhiteHighlights,
+              o,
+              knockoutHighlightRgb[0],
+              knockoutHighlightRgb[1],
+              knockoutHighlightRgb[2],
+              255
+            );
           } else if (lum >= darkThreshLum) {
-            // Map luminance [darkThreshLum .. 228] -> white ink halftone density [0.06 .. 0.96]
+            // Map luminance [darkThreshLum .. 228] -> halftone density [0.06 .. 0.96]
             const t = (lum - darkThreshLum) / Math.max(1, 228 - darkThreshLum);
             // Slight S-curve gamma so midtones look rich and sculptural on black cotton
             const whiteDensity = Math.pow(t, 0.88);
@@ -993,9 +1541,23 @@ export async function renderDtfTransfer(params: {
 
             if (!settings.enabled) {
               const a = Math.round(whiteDensity * 255);
-              writePixel(layerMidtoneHalftone, o, 255, 255, 255, settings.hardAlphaDTF ? (a > 120 ? 255 : 0) : a);
+              writePixel(
+                layerMidtoneHalftone,
+                o,
+                knockoutHalftoneRgb[0],
+                knockoutHalftoneRgb[1],
+                knockoutHalftoneRgb[2],
+                settings.hardAlphaDTF ? (a > 120 ? 255 : 0) : a
+              );
             } else if (sampleHalftoneInk(x, y, whiteDensity, cellPx, cosA, sinA, settings.dotShape)) {
-              writePixel(layerMidtoneHalftone, o, 250, 252, 255, 255);
+              writePixel(
+                layerMidtoneHalftone,
+                o,
+                knockoutHalftoneRgb[0],
+                knockoutHalftoneRgb[1],
+                knockoutHalftoneRgb[2],
+                255
+              );
             }
           } else {
             // Deep dark regions: store in optional dark/linework layers (hidden by default in knockout mode

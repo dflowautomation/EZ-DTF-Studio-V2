@@ -90,7 +90,7 @@ interface PrepToolPopoverProps {
   onCommitCanvas: (
     canvas: HTMLCanvasElement,
     toastLabel: string,
-    extra?: { vectorSvg?: string; targetDesignId?: string }
+    extra?: { vectorSvg?: string; targetDesignId?: string; forceFullColor?: boolean }
   ) => void;
   canUndo: boolean;
   canRedo: boolean;
@@ -768,7 +768,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       }
       const edited = await loadExactCanvas(json.imageDataUrl);
       if (controller.signal.aborted) return;
-      onCommitCanvas(edited, `Applied AI Image Edit (${aiEditResolution})`, { targetDesignId });
+      onCommitCanvas(edited, `Applied AI Image Edit (${aiEditResolution})`, {
+        targetDesignId,
+        forceFullColor: true,
+      });
       onClose();
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -2261,7 +2264,9 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                 data-tooltip="Commit recolor edits to artwork"
                 onClick={() => {
                   if (interactive.previewCanvas) {
-                    onCommitCanvas(interactive.previewCanvas, 'Applied Recolor edits');
+                    onCommitCanvas(interactive.previewCanvas, 'Applied Recolor edits', {
+                      forceFullColor: true,
+                    });
                     onClose();
                   }
                 }}
@@ -3032,7 +3037,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     const meta = VISUAL_EFFECT_LIST.find((e) => e.id === selectedEffect);
                     onCommitCanvas(
                       interactive.previewCanvas,
-                      `Applied ${meta?.label ?? selectedEffect} effect`
+                      `Applied ${meta?.label ?? selectedEffect} effect`,
+                      { forceFullColor: true }
                     );
                     onClose();
                   }

@@ -26,10 +26,12 @@ import {
   getGarmentSizeSpec,
   inchesToUnit,
   unitToInches,
+  type BlackShirtColorStyle,
   type BlackShirtIllustrationStyle,
   type BlackShirtTypographicStyle,
   type CanvasBgPreset,
   type DesignAsset,
+  type DesignKind,
   type GarmentFit,
   type GarmentSize,
   type GarmentVariation,
@@ -46,6 +48,7 @@ interface LeftSidebarProps {
   onDeleteDesign: (id: string) => void;
   variation: GarmentVariation;
   onChangeVariation: (variation: GarmentVariation) => void;
+  onChangeDesignKind: (kind: DesignKind) => void;
   settings: HalftoneSettings;
   onChangeSettings: (patch: Partial<HalftoneSettings>) => void;
   widthInches: number;
@@ -86,6 +89,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onDeleteDesign,
   variation,
   onChangeVariation,
+  onChangeDesignKind,
   settings,
   onChangeSettings,
   widthInches,
@@ -302,10 +306,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       </div>
                       <div className="text-[10.5px] text-[var(--text-muted)] mt-0.5 truncate">
                         {design.kind === 'typographic-graphic'
-                          ? 'Vector-Style Mark'
+                          ? 'Graphic · Auto Halftone'
                           : design.kind === 'full-color'
-                          ? 'Full-Color DTF Prep'
-                          : 'Shaded Illustration'}
+                          ? 'Full-Color · Auto Halftone'
+                          : 'Shaded · 45° Halftone'}
                       </div>
                     </div>
                   </button>
@@ -703,6 +707,45 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </button>
         </div>
 
+        {/* Separation Profile Switcher for Uploaded Designs */}
+        {activeDesign?.isCustomUpload && (
+          <div className="mt-3">
+            <div className="text-[11px] text-[var(--text-muted)] mb-1.5">
+              DTF Separation Profile
+            </div>
+            <div
+              className="grid grid-cols-3 gap-1 p-1 bg-[var(--bg-app)] rounded-md border border-[var(--border-subtle)]"
+              role="group"
+              aria-label="DTF Separation Profile"
+            >
+              {(
+                [
+                  { id: 'full-color', label: 'Full Color' },
+                  { id: 'typographic-graphic', label: 'Logo / Type' },
+                  { id: 'shaded-illustration', label: 'Shaded Ink' },
+                ] as Array<{ id: DesignKind; label: string }>
+              ).map((profile) => {
+                const active = activeDesign.kind === profile.id;
+                return (
+                  <button
+                    key={profile.id}
+                    type="button"
+                    data-tooltip={`Use ${profile.label} automatic color & halftone separation`}
+                    onClick={() => onChangeDesignKind(profile.id)}
+                    className={`py-1.5 px-2 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {profile.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Black Shirt Ink Adaptation Options */}
         {variation === 'black' && activeDesign?.kind === 'typographic-graphic' && (
           <div className="mt-3.5 space-y-2">
@@ -712,12 +755,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 {
                   id: 'inverted-white',
                   label: 'Crisp White + Slate',
-                  desc: 'Navy becomes soft halftoned white; black fabric knocks through',
+                  desc:
+                    activeDesign.id === 'happy-movers'
+                      ? 'Navy becomes soft halftoned white; black fabric knocks through'
+                      : 'Dark graphic ink becomes soft halftoned white; black fabric knocks through',
                 },
                 {
                   id: 'vivid-royal',
                   label: 'Vivid Royal + White Rim',
-                  desc: 'Bright cobalt ink with crisp outer contour & white bar text',
+                  desc:
+                    activeDesign.id === 'happy-movers'
+                      ? 'Bright cobalt ink with crisp outer contour & white bar text'
+                      : 'Vivid lifted color (or cobalt ink) with crisp outer white contour',
                 },
                 {
                   id: 'athletic-silver',
@@ -759,18 +808,33 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
         {variation === 'black' && activeDesign?.kind === 'shaded-illustration' && (
           <div className="mt-3.5 space-y-2">
-            <div className="text-[11px] text-[var(--text-muted)]">Black-Shirt Mask Separation</div>
+            <div className="text-[11px] text-[var(--text-muted)]">
+              {activeDesign.id === 'twin-masks'
+                ? 'Black-Shirt Mask Separation'
+                : 'Black-Shirt Shaded Separation'}
+            </div>
             {(
               [
                 {
                   id: 'knockout-soft',
                   label: 'Fabric-Knockout Halftone',
-                  desc: 'White highlights taper into black fabric; zero heavy black ink in mouths',
+                  desc:
+                    activeDesign.id === 'twin-masks'
+                      ? 'White highlights taper into black fabric; zero heavy black ink in mouths'
+                      : 'White highlights taper into black fabric; deep shadows knock out cleanly',
                 },
                 {
                   id: 'full-ink-halftone',
                   label: 'Full White Base + Ink',
-                  desc: 'Solid white mask base with halftoned dark ink shading on top',
+                  desc:
+                    activeDesign.id === 'twin-masks'
+                      ? 'Solid white mask base with halftoned dark ink shading on top'
+                      : 'Solid white base with halftoned dark ink shading on top',
+                },
+                {
+                  id: 'silver-tint-knockout',
+                  label: 'Athletic Silver Knockout',
+                  desc: 'Metallic silver-white halftone highlights tapering smoothly into dark fabric',
                 },
               ] as Array<{ id: BlackShirtIllustrationStyle; label: string; desc: string }>
             ).map((opt) => {
@@ -811,8 +875,57 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         )}
 
         {variation === 'black' && activeDesign?.kind === 'full-color' && (
-          <div className="mt-3 space-y-2">
-            <label className="flex items-center justify-between text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+          <div className="mt-3.5 space-y-2">
+            <div className="text-[11px] text-[var(--text-muted)]">Black-Shirt Color &amp; Halftone</div>
+            {(
+              [
+                {
+                  id: 'knockout-halftone',
+                  label: 'Fabric-Knockout Halftone',
+                  desc: 'White areas print crisp white; midtones halftone into black cotton; dark/black areas knock out cleanly',
+                },
+                {
+                  id: 'vivid-lift',
+                  label: 'Vivid Dark-Lift + White Rim',
+                  desc: 'Auto-lifts dark colors & shadows into bright printable ink with crisp white contour',
+                },
+                {
+                  id: 'crisp-white-silver',
+                  label: 'Crisp White + Silver Halftone',
+                  desc: 'Adapts artwork to crisp halftoned white & metallic silver-slate for dark shirts',
+                },
+              ] as Array<{ id: BlackShirtColorStyle; label: string; desc: string }>
+            ).map((opt) => {
+              const active = settings.blackShirtColorStyle === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-tooltip={`Apply ${opt.label} adaptation for dark shirts`}
+                  onClick={() =>
+                    onChangeSettings({
+                      blackShirtColorStyle: opt.id,
+                      blackShirtKeyline: opt.id === 'vivid-lift',
+                    })
+                  }
+                  className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs font-medium">
+                    <span>{opt.label}</span>
+                    {active && <Check className="w-3.5 h-3.5 text-[#3B82F6]" />}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
+                    {opt.desc}
+                  </div>
+                </button>
+              );
+            })}
+
+            <label className="flex items-center justify-between pt-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
               <span>Outer White Separation Rim</span>
               <input
                 type="checkbox"
@@ -821,9 +934,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 className="w-4 h-4 accent-[#2563EB] rounded cursor-pointer"
               />
             </label>
-            <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-              Preserving full RGB artwork colors with soft-hand dark halftone ventilation.
-            </p>
           </div>
         )}
 
