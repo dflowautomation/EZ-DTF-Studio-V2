@@ -164,7 +164,6 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     supportsSizing: true,
     chestOffsetInches: 0,
     whiteImageUrl: apparelImg('tshirt_blank_white_front_1796873979234.jpg'),
-    blackImageUrl: apparelImg('tshirt_blank_black_front_1796873919515.jpg'),
     torsoWidthNorm: 0.56,
     torsoInches: 20.5,
     placements: ['full-front', 'left-chest', 'full-back', 'left-sleeve', 'right-sleeve', 'oversized'],
@@ -1268,9 +1267,12 @@ export function renderApparelMockupCanvas(params: {
             out[o + 2] = Math.round(nb);
             out[o + 3] = mask[i];
           } else {
-            out[o] = Math.round(r * (1 - m) + nr * m);
-            out[o + 1] = Math.round(g * (1 - m) + ng * m);
-            out[o + 2] = Math.round(b * (1 - m) + nb * m);
+            const bgBlendR = variation === 'black' && m < 0.99 ? Math.min(r, 34) : r;
+            const bgBlendG = variation === 'black' && m < 0.99 ? Math.min(g, 38) : g;
+            const bgBlendB = variation === 'black' && m < 0.99 ? Math.min(b, 46) : b;
+            out[o] = Math.round(bgBlendR * (1 - m) + nr * m);
+            out[o + 1] = Math.round(bgBlendG * (1 - m) + ng * m);
+            out[o + 2] = Math.round(bgBlendB * (1 - m) + nb * m);
             out[o + 3] = 255;
           }
         }
