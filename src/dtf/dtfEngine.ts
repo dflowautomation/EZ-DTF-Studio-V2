@@ -1110,7 +1110,8 @@ export async function renderDtfTransfer(params: {
     const needKeyline = variation === 'black' && (settings.blackShirtKeyline || isVividLift);
 
     let outerDist: Float32Array | null = null;
-    const keylinePx = Math.max(2, 0.042 * workingPpi);
+    const keylineMm = Math.max(0.2, Math.min(8, settings.blackShirtKeylineWidthMm ?? 1.1));
+    const keylinePx = Math.max(1, (keylineMm / 25.4) * workingPpi);
     if (needKeyline) {
       const invFg = new Uint8Array(totalPixels);
       for (let i = 0; i < totalPixels; i++) invFg[i] = fgMask[i] ? 0 : 1;
@@ -1549,7 +1550,8 @@ export async function renderDtfTransfer(params: {
       variation === 'black' &&
       (settings.blackShirtKeyline || settings.blackShirtTypographicStyle === 'vivid-royal');
     let keylineDist: Float32Array | null = null;
-    const keylineWidthPx = Math.max(2, 0.045 * workingPpi);
+    const keylineMm = Math.max(0.2, Math.min(8, settings.blackShirtKeylineWidthMm ?? 1.1));
+    const keylineWidthPx = Math.max(1, (keylineMm / 25.4) * workingPpi);
     if (needKeyline) {
       const invFg = new Uint8Array(totalPixels);
       for (let i = 0; i < totalPixels; i++) invFg[i] = foregroundMask[i] ? 0 : 1;
@@ -1765,7 +1767,8 @@ export async function renderDtfTransfer(params: {
     // Compute outer distance from interiorMask for clean optional white contour on Black Shirt
     const needKeyline = variation === 'black' && settings.blackShirtKeyline;
     let outerDist: Float32Array | null = null;
-    const keylinePx = Math.max(2, 0.042 * workingPpi);
+    const keylineMm = Math.max(0.2, Math.min(8, settings.blackShirtKeylineWidthMm ?? 1.1));
+    const keylinePx = Math.max(1, (keylineMm / 25.4) * workingPpi);
     if (needKeyline) {
       const invInterior = new Uint8Array(totalPixels);
       for (let i = 0; i < totalPixels; i++) invInterior[i] = interiorMask[i] ? 0 : 1;

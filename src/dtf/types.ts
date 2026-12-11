@@ -229,6 +229,8 @@ export interface HalftoneSettings {
   hardAlphaDTF: boolean;
   /** Add crisp outer white keyline on black shirts so dark silhouettes pop cleanly */
   blackShirtKeyline: boolean;
+  /** Thickness in millimeters of the outer white separation/silhouette rim on black shirts (0.3-5.0 mm) */
+  blackShirtKeylineWidthMm: number;
   /** Style adaptation for typographic design on black shirts */
   blackShirtTypographicStyle: BlackShirtTypographicStyle;
   /** Style adaptation for shaded illustration on black shirts */
@@ -386,6 +388,7 @@ export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
       protectFineEdges: true,
       hardAlphaDTF: true,
       blackShirtKeyline: false,
+      blackShirtKeylineWidthMm: 1.1,
       blackShirtTypographicStyle: 'inverted-white',
       blackShirtIllustrationStyle: 'knockout-soft',
       blackShirtColorStyle: 'knockout-halftone',
@@ -402,6 +405,7 @@ export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
       protectFineEdges: true,
       hardAlphaDTF: true,
       blackShirtKeyline: false,
+      blackShirtKeylineWidthMm: 1.1,
       blackShirtTypographicStyle: 'inverted-white',
       blackShirtIllustrationStyle: 'knockout-soft',
       blackShirtColorStyle: 'knockout-halftone',
@@ -417,6 +421,7 @@ export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
     protectFineEdges: true,
     hardAlphaDTF: true,
     blackShirtKeyline: true,
+    blackShirtKeylineWidthMm: 1.1,
     blackShirtTypographicStyle: 'inverted-white',
     blackShirtIllustrationStyle: 'knockout-soft',
     blackShirtColorStyle: 'knockout-halftone',

@@ -134,6 +134,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [showHardAlphaHelp, setShowHardAlphaHelp] = useState<boolean>(false);
   const widthInputId = useId();
   const heightDisplayId = useId();
+  const rimWidthId = useId();
 
   const activeDesign = designs.find((d) => d.id === activeDesignId) ?? designs[0] ?? null;
   const activeSizeSpec = getGarmentSizeSpec(garmentFit, garmentSize);
@@ -194,6 +195,36 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     activePrepTool === 'effects' ||
     activePrepTool === 'add-mark' ||
     activePrepTool === 'move-element';
+
+  const rimThicknessMm = settings.blackShirtKeylineWidthMm ?? 1.1;
+  const rimThicknessControl = (
+    <div className="pt-2 pb-1 space-y-1.5 border-t border-[var(--border-subtle)]/70">
+      <div className="flex items-center justify-between text-xs">
+        <label htmlFor={rimWidthId} className="text-[var(--text-secondary)]">
+          Rim Thickness
+        </label>
+        <span className="font-mono-tabular text-[var(--text-primary)]">
+          {rimThicknessMm.toFixed(1)} mm
+        </span>
+      </div>
+      <input
+        id={rimWidthId}
+        type="range"
+        min={0.3}
+        max={5.0}
+        step={0.1}
+        value={rimThicknessMm}
+        onChange={(e) =>
+          onChangeSettings({ blackShirtKeylineWidthMm: Number(e.target.value) })
+        }
+        className="w-full studio-slider"
+      />
+      <div className="flex justify-between text-[11px] text-[var(--text-faint)]">
+        <span>Thin (0.3 mm)</span>
+        <span>Bold (5.0 mm)</span>
+      </div>
+    </div>
+  );
 
   return (
     <aside className="w-[min(320px,88vw)] lg:w-[288px] xl:w-[312px] h-full shrink-0 bg-[var(--bg-panel)] border-r border-[var(--border-subtle)] flex flex-col overflow-y-auto">
@@ -825,6 +856,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </button>
               );
             })}
+            {(settings.blackShirtKeyline ||
+              settings.blackShirtTypographicStyle === 'vivid-royal') &&
+              rimThicknessControl}
           </div>
         )}
 
@@ -892,6 +926,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 className="w-4 h-4 accent-[#2563EB] rounded cursor-pointer"
               />
             </label>
+            {settings.blackShirtKeyline && rimThicknessControl}
           </div>
         )}
 
@@ -954,6 +989,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 className="w-4 h-4 accent-[#2563EB] rounded cursor-pointer"
               />
             </label>
+            {(settings.blackShirtKeyline ||
+              settings.blackShirtColorStyle === 'vivid-lift') &&
+              rimThicknessControl}
           </div>
         )}
 
