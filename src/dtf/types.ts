@@ -170,6 +170,8 @@ export interface DesignAsset {
   shortName: string;
   fileSlug: string;
   sourceUrl: string;
+  /** Original untouched source image URL preserved across prep edits for Before/After comparison */
+  initialSourceUrl?: string;
   kind: DesignKind;
   defaultWidthInches: number;
   notes: string;

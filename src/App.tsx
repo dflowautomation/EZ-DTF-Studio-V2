@@ -4,7 +4,7 @@
  */
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileArchive, PanelLeft, SlidersHorizontal } from 'lucide-react';
+import { FileArchive, Maximize, Minimize, PanelLeft, SlidersHorizontal, SplitSquareHorizontal } from 'lucide-react';
 import { ButtonHoverTooltip } from './components/ButtonHoverTooltip';
 import { CanvasStage } from './components/CanvasStage';
 import { LeftSidebar } from './components/LeftSidebar';
@@ -159,6 +159,9 @@ export default function App() {
   );
   const [rawSourceCanvas, setRawSourceCanvas] = useState<HTMLCanvasElement | null>(null);
   const [exactSourceCanvas, setExactSourceCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [initialSourceCanvas, setInitialSourceCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [beforeAfterCompare, setBeforeAfterCompare] = useState<boolean>(false);
   const [lastPickedColor, setLastPickedColor] = useState<{
     hex: string;
     rgb: [number, number, number];
@@ -339,6 +342,60 @@ export default function App() {
     };
   }, [designs]);
 
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement ?? doc.webkitFullscreenElement));
+    };
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      const activeEl = doc.fullscreenElement ?? doc.webkitFullscreenElement;
+      if (!activeEl) {
+        if (root.requestFullscreen) {
+          await root.requestFullscreen();
+        } else if (root.webkitRequestFullscreen) {
+          await root.webkitRequestFullscreen();
+        } else {
+          showToast('Fullscreen mode is not supported in this browser.');
+        }
+      } else if (doc.exitFullscreen) {
+        await doc.exitFullscreen();
+      } else if (doc.webkitExitFullscreen) {
+        await doc.webkitExitFullscreen();
+      }
+    } catch {
+      showToast('Could not toggle fullscreen mode — press F11 on your keyboard.');
+    }
+  }, [showToast]);
+
+  const handleToggleBeforeAfterCompare = useCallback(() => {
+    setBeforeAfterCompare((prev) => {
+      const next = !prev;
+      if (next) {
+        setWorkspaceTab('studio');
+        setSurfaceMode((curr) => (curr === 'original' ? 'garment' : curr));
+        setMobileDrawer(null);
+      }
+      return next;
+    });
+  }, []);
+
   // Load exact raw canvas for active design so left-panel prep tools always have crisp pixel data
   useEffect(() => {
     let cancelled = false;
@@ -363,6 +420,26 @@ export default function App() {
       cancelled = true;
     };
   }, [activeDesign]);
+
+  // Load original untouched source canvas for Before/After Studio comparison
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeDesign) {
+      setInitialSourceCanvas(null);
+      return;
+    }
+    const initialUrl = activeDesign.initialSourceUrl ?? activeDesign.sourceUrl;
+    loadExactCanvas(initialUrl)
+      .then((c) => {
+        if (!cancelled) setInitialSourceCanvas(c);
+      })
+      .catch(() => {
+        if (!cancelled) setInitialSourceCanvas(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDesign?.id, activeDesign?.initialSourceUrl, activeDesign?.sourceUrl]);
 
   // Clear solo isolate & close active prep tool when switching designs
   useEffect(() => {
@@ -397,9 +474,9 @@ export default function App() {
   const liveNoHalftoneStrokes = useMemo(
     () =>
       prepInteractive.activeTool === 'eraser' &&
-      prepInteractive.eraserMode === 'halftones' &&
-      activeSettings.enabled &&
-      prepInteractive.eraserStrokes.length > 0
+        prepInteractive.eraserMode === 'halftones' &&
+        activeSettings.enabled &&
+        prepInteractive.eraserStrokes.length > 0
         ? prepInteractive.eraserStrokes
         : undefined,
     [
@@ -650,6 +727,7 @@ export default function App() {
         shortName: cleanName.slice(0, 24),
         fileSlug: cleanName.replace(/[^a-z0-9]+/gi, '_') || 'uploaded_design',
         sourceUrl: objectUrl,
+        initialSourceUrl: objectUrl,
         kind: analysis.kind,
         defaultWidthInches: 10.0,
         notes: 'Custom uploaded artwork prepared for 300 DPI direct-to-film printing.',
@@ -747,6 +825,9 @@ export default function App() {
         const keptPast = [...prevEntry.past.slice(-19), currentSnap];
         const keptUrls = new Set(keptPast.map((s) => s.sourceUrl));
         keptUrls.add(nextUrl);
+        if (targetDesign.initialSourceUrl) {
+          keptUrls.add(targetDesign.initialSourceUrl);
+        }
         for (const snap of [...evictedPast, ...prevEntry.future]) {
           if (!keptUrls.has(snap.sourceUrl)) {
             scheduleRevokeBlobUrl(snap.sourceUrl);
@@ -768,13 +849,14 @@ export default function App() {
           prev.map((d) =>
             d.id === targetId
               ? {
-                  ...d,
-                  sourceUrl: nextUrl,
-                  kind: extra?.forceFullColor ? 'full-color' : d.kind,
-                  preserveExactCanvas: true,
-                  vectorSvg: extra?.vectorSvg ?? d.vectorSvg,
-                  noHalftoneStrokes: extra?.clearNoHalftone ? undefined : d.noHalftoneStrokes,
-                }
+                ...d,
+                initialSourceUrl: d.initialSourceUrl ?? d.sourceUrl,
+                sourceUrl: nextUrl,
+                kind: extra?.forceFullColor ? 'full-color' : d.kind,
+                preserveExactCanvas: true,
+                vectorSvg: extra?.vectorSvg ?? d.vectorSvg,
+                noHalftoneStrokes: extra?.clearNoHalftone ? undefined : d.noHalftoneStrokes,
+              }
               : d
           )
         );
@@ -878,13 +960,13 @@ export default function App() {
       prev.map((d) =>
         d.id === activeDesign.id
           ? {
-              ...d,
-              sourceUrl: prevSnap.sourceUrl,
-              kind: prevSnap.kind,
-              preserveExactCanvas: prevSnap.preserveExactCanvas,
-              vectorSvg: prevSnap.vectorSvg,
-              noHalftoneStrokes: prevSnap.noHalftoneStrokes,
-            }
+            ...d,
+            sourceUrl: prevSnap.sourceUrl,
+            kind: prevSnap.kind,
+            preserveExactCanvas: prevSnap.preserveExactCanvas,
+            vectorSvg: prevSnap.vectorSvg,
+            noHalftoneStrokes: prevSnap.noHalftoneStrokes,
+          }
           : d
       )
     );
@@ -915,13 +997,13 @@ export default function App() {
       prev.map((d) =>
         d.id === activeDesign.id
           ? {
-              ...d,
-              sourceUrl: nextSnap.sourceUrl,
-              kind: nextSnap.kind,
-              preserveExactCanvas: nextSnap.preserveExactCanvas,
-              vectorSvg: nextSnap.vectorSvg,
-              noHalftoneStrokes: nextSnap.noHalftoneStrokes,
-            }
+            ...d,
+            sourceUrl: nextSnap.sourceUrl,
+            kind: nextSnap.kind,
+            preserveExactCanvas: nextSnap.preserveExactCanvas,
+            vectorSvg: nextSnap.vectorSvg,
+            noHalftoneStrokes: nextSnap.noHalftoneStrokes,
+          }
           : d
       )
     );
@@ -1024,6 +1106,9 @@ export default function App() {
     delete layersByKeyRef.current[`${designId}:black`];
 
     scheduleRevokeBlobUrl(target.sourceUrl);
+    if (target.initialSourceUrl && target.initialSourceUrl !== target.sourceUrl) {
+      scheduleRevokeBlobUrl(target.initialSourceUrl);
+    }
     if (deletedHistory) {
       for (const snap of [...deletedHistory.past, ...deletedHistory.future]) {
         scheduleRevokeBlobUrl(snap.sourceUrl);
@@ -1203,12 +1288,12 @@ export default function App() {
               ? 3
               : 2
             : d.kind === 'typographic-graphic'
-            ? dSettings.blackShirtKeyline || dSettings.blackShirtTypographicStyle === 'vivid-royal'
-              ? 5
-              : 4
-            : dSettings.blackShirtKeyline
-            ? 5
-            : 4;
+              ? dSettings.blackShirtKeyline || dSettings.blackShirtTypographicStyle === 'vivid-royal'
+                ? 5
+                : 4
+              : dSettings.blackShirtKeyline
+                ? 5
+                : 4;
 
         return {
           design: d,
@@ -1234,37 +1319,37 @@ export default function App() {
     mobileLabel: string;
     tip: string;
   }> = [
-    {
-      id: 'studio',
-      label: 'Studio',
-      mobileLabel: 'Studio',
-      tip: 'Inspect and tune single-garment DTF transfer proofs',
-    },
-    {
-      id: 'mockup',
-      label: 'Apparel Mockups',
-      mobileLabel: 'Mockups',
-      tip: 'Preview artwork on realistic light and dark garments',
-    },
-    {
-      id: 'compare',
-      label: 'White vs Black',
-      mobileLabel: 'Compare',
-      tip: 'Compare white-shirt and black-shirt proofs side by side',
-    },
-    {
-      id: 'loupe',
-      label: 'Halftone Loupe',
-      mobileLabel: 'Loupe',
-      tip: 'Inspect halftone dot spacing and edges at macro zoom',
-    },
-    {
-      id: 'specs',
-      label: 'Print Specs',
-      mobileLabel: 'Specs',
-      tip: 'View 300 DPI print specs and batch export all files',
-    },
-  ];
+      {
+        id: 'studio',
+        label: 'Studio',
+        mobileLabel: 'Studio',
+        tip: 'Inspect and tune single-garment DTF transfer proofs',
+      },
+      {
+        id: 'mockup',
+        label: 'Apparel Mockups',
+        mobileLabel: 'Mockups',
+        tip: 'Preview artwork on realistic light and dark garments',
+      },
+      {
+        id: 'compare',
+        label: 'White vs Black',
+        mobileLabel: 'Compare',
+        tip: 'Compare white-shirt and black-shirt proofs side by side',
+      },
+      {
+        id: 'loupe',
+        label: 'Halftone Loupe',
+        mobileLabel: 'Loupe',
+        tip: 'Inspect halftone dot spacing and edges at macro zoom',
+      },
+      {
+        id: 'specs',
+        label: 'Print Specs',
+        mobileLabel: 'Specs',
+        tip: 'View 300 DPI print specs and batch export all files',
+      },
+    ];
 
   const prepToolPanel =
     prepInteractive.activeTool && activeDesign ? (
@@ -1386,11 +1471,10 @@ export default function App() {
               aria-label="Open artwork and print size panel"
               data-tooltip="Open artwork files, shirt variation, and print size controls"
               onClick={() => setMobileDrawer((d) => (d === 'left' ? null : 'left'))}
-              className={`lg:hidden h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${
-                mobileDrawer === 'left'
+              className={`lg:hidden h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${mobileDrawer === 'left'
                   ? 'bg-[#2563EB] border-[#2563EB] text-white'
                   : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
+                }`}
             >
               <PanelLeft className="w-4 h-4" />
               <span className="hidden sm:inline">Artwork</span>
@@ -1417,11 +1501,10 @@ export default function App() {
                 type="button"
                 onClick={() => setWorkspaceTab(tab.id)}
                 data-tooltip={tab.tip}
-                className={`h-14 inline-flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
+                className={`h-14 inline-flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${active
                     ? 'border-[#3B82F6] text-[var(--text-primary)]'
                     : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                  }`}
               >
                 {tab.label}
               </button>
@@ -1437,16 +1520,53 @@ export default function App() {
               aria-label="Open halftone, layers, and export inspector"
               data-tooltip="Open halftone settings, layer stack, and 300 DPI export dock"
               onClick={() => setMobileDrawer((d) => (d === 'right' ? null : 'right'))}
-              className={`xl:hidden h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${
-                mobileDrawer === 'right'
+              className={`xl:hidden h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${mobileDrawer === 'right'
                   ? 'bg-[#2563EB] border-[#2563EB] text-white'
                   : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
+                }`}
             >
               <SlidersHorizontal className="w-4 h-4" />
               <span className="hidden sm:inline">Inspector</span>
             </button>
           )}
+
+          <button
+            type="button"
+            disabled={!activeDesign}
+            aria-pressed={beforeAfterCompare && workspaceTab === 'studio'}
+            aria-label="Toggle before and after comparison slider"
+            data-tooltip={
+              beforeAfterCompare && workspaceTab === 'studio'
+                ? 'Turn off the before/after comparison slider'
+                : 'Compare before and after artwork with an interactive slider in Studio'
+            }
+            onClick={handleToggleBeforeAfterCompare}
+            className={`h-8 sm:h-9 px-2 sm:px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${beforeAfterCompare && workspaceTab === 'studio'
+                ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+          >
+            <SplitSquareHorizontal className="w-4 h-4 shrink-0" />
+            <span className="hidden md:inline">Before / After</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={isFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            data-tooltip={
+              isFullscreen
+                ? 'Exit fullscreen mode (Esc)'
+                : 'Maximize workspace to fullscreen (like F11)'
+            }
+            onClick={handleToggleFullscreen}
+            className={`h-8 w-8 sm:h-9 sm:w-9 rounded-lg border inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer ${isFullscreen
+                ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+          >
+            {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+          </button>
 
           <button
             type="button"
@@ -1486,11 +1606,10 @@ export default function App() {
                 type="button"
                 onClick={() => setWorkspaceTab(tab.id)}
                 data-tooltip={tab.tip}
-                className={`h-9 px-1 sm:px-3 inline-flex items-center justify-center border-b-2 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
+                className={`h-9 px-1 sm:px-3 inline-flex items-center justify-center border-b-2 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${active
                     ? 'border-[#3B82F6] text-[var(--text-primary)]'
                     : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                  }`}
               >
                 <span className="sm:hidden">{tab.mobileLabel}</span>
                 <span className="hidden sm:inline">{tab.label}</span>
@@ -1575,6 +1694,13 @@ export default function App() {
                 prepInteractive={prepInteractive}
                 onPatchPrepInteractive={handlePatchPrepInteractive}
                 onPickCanvasColor={setLastPickedColor}
+                beforeAfterCompare={beforeAfterCompare}
+                onToggleBeforeAfterCompare={handleToggleBeforeAfterCompare}
+                initialSourceCanvas={initialSourceCanvas}
+                hasCommittedPrepEdits={Boolean(
+                  activeDesign?.initialSourceUrl &&
+                  activeDesign.initialSourceUrl !== activeDesign.sourceUrl
+                )}
               />
             )}
 

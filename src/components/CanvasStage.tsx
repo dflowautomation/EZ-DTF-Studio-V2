@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, FileStack, Search } from 'lucide-react';
+import { ChevronsLeftRight, Download, FileStack, Search } from 'lucide-react';
 import { rgbToHex } from '../dtf/prepEngine';
 import {
   CANVAS_BG_SWATCHES,
@@ -46,6 +46,10 @@ interface CanvasStageProps {
     rgb: [number, number, number];
     seed: { x: number; y: number };
   }) => void;
+  beforeAfterCompare: boolean;
+  onToggleBeforeAfterCompare: () => void;
+  initialSourceCanvas: HTMLCanvasElement | null;
+  hasCommittedPrepEdits: boolean;
 }
 
 const ZOOM_LEVELS = [
@@ -148,9 +152,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   prepInteractive,
   onPatchPrepInteractive,
   onPickCanvasColor,
+  beforeAfterCompare,
+  onToggleBeforeAfterCompare,
+  initialSourceCanvas,
+  hasCommittedPrepEdits,
 }) => {
   const [zoom, setZoom] = useState<number>(1);
   const [loupeEnabled, setLoupeEnabled] = useState<boolean>(false);
+  const [compareSplitPct, setCompareSplitPct] = useState<number>(50);
   const [hoverNorm, setHoverNorm] = useState<{ x: number; y: number } | null>(null);
   const [straySelectorOverlay, setStraySelectorOverlay] = useState<
     | null
@@ -191,6 +200,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const inlineLoupeCanvasRef = useRef<HTMLCanvasElement>(null);
   const macroLoupeCanvasRef = useRef<HTMLCanvasElement>(null);
   const artFrameRef = useRef<HTMLDivElement>(null);
+  const compareContainerRef = useRef<HTMLDivElement>(null);
+  const draggingCompareRef = useRef<boolean>(false);
   const pendingMovePatchRef = useRef<Partial<PrepInteractiveState> | null>(null);
   const moveRafRef = useRef<number | null>(null);
 
@@ -215,6 +226,56 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (beforeAfterCompare) {
+      setCompareSplitPct(50);
+      setLoupeEnabled(false);
+    }
+  }, [beforeAfterCompare]);
+
+  useEffect(() => {
+    const updateSplitFromClientX = (clientX: number) => {
+      const container = compareContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const pct = Math.max(
+        0,
+        Math.min(100, ((clientX - rect.left) / Math.max(1, rect.width)) * 100)
+      );
+      setCompareSplitPct(pct);
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (!draggingCompareRef.current) return;
+      updateSplitFromClientX(e.clientX);
+    };
+    const onPointerUp = () => {
+      draggingCompareRef.current = false;
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, []);
+
+  const startCompareDrag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    draggingCompareRef.current = true;
+    const container = compareContainerRef.current;
+    if (container) {
+      const rect = container.getBoundingClientRect();
+      const pct = Math.max(
+        0,
+        Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100)
+      );
+      setCompareSplitPct(pct);
+    }
+  };
+
   const baseDisplayCanvas = getSourceForMode(activeResult, surfaceMode);
   const displayCanvas =
     prepInteractive.activeTool && prepInteractive.previewCanvas && !prepInteractive.compareOriginal
@@ -224,6 +285,21 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       : prepInteractive.activeTool && prepInteractive.compareOriginal && prepBaseCanvas
       ? prepBaseCanvas
       : baseDisplayCanvas;
+
+  const afterCanvas = beforeAfterCompare
+    ? prepInteractive.activeTool && prepInteractive.previewCanvas
+      ? prepInteractive.previewCanvas
+      : baseDisplayCanvas
+    : displayCanvas;
+
+  const beforeCanvas = hasCommittedPrepEdits && initialSourceCanvas
+    ? initialSourceCanvas
+    : activeResult?.croppedOriginalCanvas && prepInteractive.activeTool !== 'bg-remove'
+    ? activeResult.croppedOriginalCanvas
+    : initialSourceCanvas ?? rawSourceCanvas ?? activeResult?.croppedOriginalCanvas ?? null;
+
+  const showSplitCompare =
+    beforeAfterCompare && Boolean(afterCanvas) && Boolean(beforeCanvas);
 
   useEffect(() => {
     if (designKind === 'typographic-graphic') {
@@ -1055,6 +1131,17 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     surfaceMode === 'original' ||
     (surfaceMode === 'garment' && (canvasBgPreset === 'white' || canvasBgPreset === 'gold'));
 
+  const hasActiveCanvasPointerTool = Boolean(
+    prepInteractive.activeTool &&
+      (prepInteractive.clickPickPurpose !== 'none' ||
+        prepInteractive.eraserActive ||
+        prepInteractive.recolorBrushActive ||
+        prepInteractive.cropActive ||
+        isSelectionToolActive ||
+        prepInteractive.activeTool === 'stray-pixels' ||
+        prepInteractive.activeTool === 'add-mark')
+  );
+
   const activeCursorClass =
     loupeEnabled
       ? 'cursor-none'
@@ -1143,7 +1230,13 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 ? 'Turn off the floating 4× halftone magnifier'
                 : 'Hover over artwork to inspect halftone dots at 4× zoom'
             }
-            onClick={() => setLoupeEnabled((v) => !v)}
+            onClick={() => {
+              const next = !loupeEnabled;
+              if (next && beforeAfterCompare) {
+                onToggleBeforeAfterCompare();
+              }
+              setLoupeEnabled(next);
+            }}
             className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
               loupeEnabled
                 ? 'bg-[#2563EB] border-[#2563EB] text-white'
@@ -1204,7 +1297,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               }`}
             >
               <span className="truncate">
-                {prepInteractive.activeTool
+                {showSplitCompare
+                  ? 'Before / After Compare'
+                  : prepInteractive.activeTool
                   ? prepInteractive.compareOriginal
                     ? 'Comparing Original Artwork'
                     : 'Live Prep Tool Preview'
@@ -1246,7 +1341,106 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 : undefined
             }
           >
-            {displayCanvas ? (
+            {showSplitCompare && afterCanvas && beforeCanvas ? (
+              (() => {
+                const afterAspect = afterCanvas.width / Math.max(1, afterCanvas.height);
+                const beforeAspect = beforeCanvas.width / Math.max(1, beforeCanvas.height);
+                const sameAspect = Math.abs(afterAspect - beforeAspect) <= 0.03;
+                const canvasSizeClass =
+                  zoom === 1
+                    ? 'block max-w-full max-h-[380px] sm:max-h-[420px] lg:max-h-[calc(100dvh-230px)] w-auto h-auto object-contain'
+                    : 'block w-full h-auto';
+
+                return (
+                  <div
+                    ref={compareContainerRef}
+                    onPointerDown={!hasActiveCanvasPointerTool ? startCompareDrag : undefined}
+                    className={`relative inline-block max-w-full ${
+                      !hasActiveCanvasPointerTool ? 'cursor-ew-resize' : ''
+                    }`}
+                  >
+                    {/* After (Processed / Worked Artwork) — clipped to the right of the divider */}
+                    <div
+                      className="pointer-events-none"
+                      style={{ clipPath: `inset(0 0 0 ${compareSplitPct}%)` }}
+                    >
+                      <CanvasMirror
+                        source={afterCanvas}
+                        pixelated={zoom >= 2.5}
+                        className={canvasSizeClass}
+                      />
+                    </div>
+
+                    {/* Before (Original Artwork) — clipped to the left of the divider */}
+                    <div
+                      className="absolute inset-0 pointer-events-none overflow-hidden"
+                      style={{ clipPath: `inset(0 ${100 - compareSplitPct}% 0 0)` }}
+                    >
+                      <CanvasMirror
+                        source={beforeCanvas}
+                        pixelated={zoom >= 2.5}
+                        className={`w-full h-full block ${
+                          sameAspect ? 'object-fill' : 'object-contain'
+                        }`}
+                      />
+                    </div>
+
+                    {/* Before / After Corner Badges */}
+                    <span
+                      className={`pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-semibold tracking-wide text-white shadow transition-opacity ${
+                        compareSplitPct <= 14 ? 'opacity-0' : 'opacity-100'
+                      }`}
+                    >
+                      Before
+                    </span>
+                    <span
+                      className={`pointer-events-none absolute top-2 right-2 px-2 py-0.5 rounded bg-[#2563EB]/90 border border-white/20 text-[10px] font-semibold tracking-wide text-white shadow transition-opacity ${
+                        compareSplitPct >= 86 ? 'opacity-0' : 'opacity-100'
+                      }`}
+                    >
+                      After
+                    </span>
+
+                    {/* Draggable Vertical Split Line & Handle */}
+                    <div
+                      role="slider"
+                      tabIndex={0}
+                      aria-label="Before and after comparison slider"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(compareSplitPct)}
+                      onPointerDown={startCompareDrag}
+                      onDoubleClick={() => setCompareSplitPct(50)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowLeft') {
+                          e.preventDefault();
+                          setCompareSplitPct((p) => Math.max(0, p - 2));
+                        } else if (e.key === 'ArrowRight') {
+                          e.preventDefault();
+                          setCompareSplitPct((p) => Math.min(100, p + 2));
+                        } else if (e.key === 'Home') {
+                          e.preventDefault();
+                          setCompareSplitPct(0);
+                        } else if (e.key === 'End') {
+                          e.preventDefault();
+                          setCompareSplitPct(100);
+                        }
+                      }}
+                      className="absolute top-0 bottom-0 -translate-x-1/2 z-20 flex items-center justify-center cursor-ew-resize focus:outline-none group"
+                      style={{ left: `${compareSplitPct}%`, width: '24px' }}
+                    >
+                      <div
+                        className="w-[2px] h-full bg-white"
+                        style={{ boxShadow: '0 0 6px rgba(0, 0, 0, 0.75)' }}
+                      />
+                      <div className="absolute w-8 h-8 rounded-full bg-[#2563EB] group-focus:ring-2 group-focus:ring-white/80 border-2 border-white text-white shadow-lg flex items-center justify-center transition-transform group-hover:scale-110">
+                        <ChevronsLeftRight className="w-4 h-4" />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : displayCanvas ? (
               <CanvasMirror
                 source={displayCanvas}
                 pixelated={zoom >= 2.5}
