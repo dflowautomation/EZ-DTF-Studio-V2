@@ -21,6 +21,7 @@ import {
   type ApparelType,
   type LoadedApparelTemplate,
   type PlacementPreset,
+  type RenderedTransferBounds,
 } from '../dtf/apparelCatalog';
 
 const MockupMaximizeModal = lazy(() =>
@@ -104,6 +105,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   const blackCanvasRef = useRef<HTMLCanvasElement>(null);
   const whiteLoupeRef = useRef<HTMLCanvasElement>(null);
   const blackLoupeRef = useRef<HTMLCanvasElement>(null);
+  const latestBoundsRef = useRef<RenderedTransferBounds | null>(null);
 
   const [hoverInfo, setHoverInfo] = useState<{
     variation: GarmentVariation;
@@ -117,6 +119,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     startClientY: number;
     startOffsetX: number;
     startOffsetY: number;
+    minOffsetX: number;
+    maxOffsetX: number;
+    minOffsetY: number;
+    maxOffsetY: number;
     rectW: number;
     rectH: number;
   } | null>(null);
@@ -216,7 +222,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   // Render White / Light Garment Mockup Canvas
   useEffect(() => {
     if (!whiteTemplate || !whiteCanvasRef.current) return;
-    renderApparelMockupCanvas({
+    const nextBounds = renderApparelMockupCanvas({
       target: whiteCanvasRef.current,
       apparel: activeApparel,
       template: whiteTemplate,
@@ -237,6 +243,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       fabricBlend,
       sleeveCloseup: hasZoomCrop && sleeveCloseup,
     });
+    if (nextBounds) latestBoundsRef.current = nextBounds;
   }, [
     activeApparel,
     whiteTemplate,
@@ -262,7 +269,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   // Render Black / Dark Garment Mockup Canvas
   useEffect(() => {
     if (!blackTemplate || !blackCanvasRef.current) return;
-    renderApparelMockupCanvas({
+    const nextBounds = renderApparelMockupCanvas({
       target: blackCanvasRef.current,
       apparel: activeApparel,
       template: blackTemplate,
@@ -283,6 +290,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       fabricBlend,
       sleeveCloseup: hasZoomCrop && sleeveCloseup,
     });
+    if (nextBounds) latestBoundsRef.current = nextBounds;
   }, [
     activeApparel,
     blackTemplate,
@@ -363,13 +371,18 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (loupeActive || e.pointerType === 'touch') return;
     const rect = e.currentTarget.getBoundingClientRect();
+    const b = latestBoundsRef.current;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStateRef.current = {
       dragging: true,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startOffsetX: offset.x,
-      startOffsetY: offset.y,
+      startOffsetX: b ? b.effectiveOffsetX : offset.x,
+      startOffsetY: b ? b.effectiveOffsetY : offset.y,
+      minOffsetX: b ? b.minOffsetX : -0.5,
+      maxOffsetX: b ? b.maxOffsetX : 0.5,
+      minOffsetY: b ? b.minOffsetY : -0.5,
+      maxOffsetY: b ? b.maxOffsetY : 0.5,
       rectW: rect.width,
       rectH: rect.height,
     };
@@ -386,12 +399,12 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
 
     const drag = dragStateRef.current;
     if (drag?.dragging) {
-      const sensitivity = hasZoomCrop && sleeveCloseup ? 0.35 : 0.56;
-      const dx = (e.clientX - drag.startClientX) / Math.max(1, drag.rectW * sensitivity);
-      const dy = (e.clientY - drag.startClientY) / Math.max(1, drag.rectH * 0.42);
+      const zoom = hasZoomCrop && sleeveCloseup && activeZone?.zoomCrop ? activeZone.zoomCrop.zoom : 1;
+      const dx = (e.clientX - drag.startClientX) / Math.max(1, drag.rectW * zoom);
+      const dy = (e.clientY - drag.startClientY) / Math.max(1, drag.rectH * zoom);
       setOffset({
-        x: Math.max(-0.55, Math.min(0.55, drag.startOffsetX + dx)),
-        y: Math.max(-0.45, Math.min(0.55, drag.startOffsetY + dy)),
+        x: Math.round(Math.max(drag.minOffsetX, Math.min(drag.maxOffsetX, drag.startOffsetX + dx)) * 1000) / 1000,
+        y: Math.round(Math.max(drag.minOffsetY, Math.min(drag.maxOffsetY, drag.startOffsetY + dy)) * 1000) / 1000,
       });
     }
   };

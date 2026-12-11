@@ -1117,6 +1117,18 @@ export interface RenderedTransferBounds {
   rotationDeg: number;
   canvasW: number;
   canvasH: number;
+  /** Effective offset after constraining transfer within the total mockup canvas */
+  effectiveOffsetX: number;
+  effectiveOffsetY: number;
+  /** Valid offset ranges (in canvas fractions) that keep the transfer inside the total canvas */
+  minOffsetX: number;
+  maxOffsetX: number;
+  minOffsetY: number;
+  maxOffsetY: number;
+  /** Maximum widthInches before the transfer reaches the full mockup canvas size */
+  maxCanvasWidthInches: number;
+  /** Maximum customScale before the transfer reaches the full mockup canvas size */
+  maxCanvasCustomScale: number;
 }
 
 export function renderApparelMockupCanvas(params: {
@@ -1331,40 +1343,44 @@ export function renderApparelMockupCanvas(params: {
     const pxPerInch = torsoWidthPx / effectiveChestInches;
     const aspect = transfer.width / transfer.height;
 
-    let drawW: number;
+    let baseDrawWAtScale1: number;
     if (sizeSpec) {
       if (placement === 'left-chest') {
         const chestPrintInches =
           safeWidthInches <= 5.5 ? safeWidthInches : sizeSpec.pocketWidthInches;
-        drawW = Math.round(chestPrintInches * pxPerInch * safeCustomScale);
+        baseDrawWAtScale1 = chestPrintInches * pxPerInch;
       } else if (placement === 'left-sleeve' || placement === 'right-sleeve') {
         const sleevePrintInches =
           safeWidthInches <= 5.0 ? safeWidthInches : sizeSpec.sleeveWidthInches;
         const refScale = (sleevePrintInches / 3.75) * (22.0 / effectiveChestInches);
         const baseNorm = zone.fixedWidthNorm ?? 0.18;
-        drawW = Math.round(
-          baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale)) * safeCustomScale
-        );
+        baseDrawWAtScale1 =
+          baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale));
       } else if (placement === 'left-side' || placement === 'right-side') {
         const sidePrintInches =
           safeWidthInches <= 6.5 ? safeWidthInches : sizeSpec.sidePanelWidthInches;
         const refScale = (sidePrintInches / 4.75) * (22.0 / effectiveChestInches);
         const baseNorm = zone.fixedWidthNorm ?? 0.26;
-        drawW = Math.round(
-          baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale)) * safeCustomScale
-        );
+        baseDrawWAtScale1 =
+          baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale));
       } else {
-        drawW = Math.round(safeWidthInches * zone.scaleFactor * pxPerInch * safeCustomScale);
+        baseDrawWAtScale1 = safeWidthInches * zone.scaleFactor * pxPerInch;
       }
     } else if (zone.fixedWidthNorm) {
-      drawW = Math.round(zone.fixedWidthNorm * w * safeCustomScale);
+      baseDrawWAtScale1 = zone.fixedWidthNorm * w;
     } else {
-      drawW = Math.round(safeWidthInches * zone.scaleFactor * pxPerInch * safeCustomScale);
+      baseDrawWAtScale1 = safeWidthInches * zone.scaleFactor * pxPerInch;
     }
 
-    // Allow slightly broader interactive scaling in modal while keeping prints safely on garment
-    const maxW = Math.round(Math.min(0.84, zone.maxWidth * Math.max(1, safeCustomScale) * 1.15) * w * scaleX);
-    const maxH = Math.round(Math.min(0.78, zone.maxHeight * Math.max(1, safeCustomScale) * 1.15) * h * scaleY);
+    let drawW = Math.round(baseDrawWAtScale1 * safeCustomScale);
+    const maxFitW = Math.min(w, h * aspect);
+    const pxPerWidthInch = Math.max(0.001, zone.scaleFactor * pxPerInch * safeCustomScale);
+    const maxCanvasWidthInches = Math.max(2, maxFitW / pxPerWidthInch);
+    const maxCanvasCustomScale = Math.max(1, maxFitW / Math.max(1, baseDrawWAtScale1));
+
+    // Constrain design size only to the total mockup canvas dimensions (not the apparel template)
+    const maxW = w;
+    const maxH = h;
     drawW = Math.max(32, Math.min(maxW, drawW));
     let drawH = Math.max(1, Math.round(drawW / aspect));
     if (drawH > maxH) {
@@ -1374,13 +1390,27 @@ export function renderApparelMockupCanvas(params: {
 
     const scaledCenterX = 0.5 + (zone.centerX - 0.5) * scaleX;
     const scaledCenterY = 0.5 + (zone.centerY - 0.5) * scaleY;
-    const dragRangeX = zone.isSleeve ? w * 0.24 * scaleX : torsoWidthPx;
-    const dragRangeY = zone.isSleeve ? h * 0.26 * scaleY : h * 0.46 * scaleY;
-    const cx = Math.round(scaledCenterX * w + offsetXNorm * dragRangeX);
-    const cy = Math.round(scaledCenterY * h + offsetYNorm * dragRangeY);
+    const halfW = drawW / 2;
+    const halfH = drawH / 2;
+    const minCx = Math.min(w / 2, halfW);
+    const maxCx = Math.max(w / 2, w - halfW);
+    const minCy = Math.min(h / 2, halfH);
+    const maxCy = Math.max(h / 2, h - halfH);
+
+    const rawCx = scaledCenterX * w + offsetXNorm * w;
+    const rawCy = scaledCenterY * h + offsetYNorm * h;
+    const cx = Math.round(Math.max(minCx, Math.min(maxCx, rawCx)));
+    const cy = Math.round(Math.max(minCy, Math.min(maxCy, rawCy)));
     const drawX = Math.round(cx - drawW / 2);
     const drawY = Math.round(cy - drawH / 2);
     const totalRotationDeg = (zone.rotationDeg ?? 0) + extraRotationDeg;
+
+    const minOffsetX = minCx / w - scaledCenterX;
+    const maxOffsetX = maxCx / w - scaledCenterX;
+    const minOffsetY = minCy / h - scaledCenterY;
+    const maxOffsetY = maxCy / h - scaledCenterY;
+    const effectiveOffsetX = cx / w - scaledCenterX;
+    const effectiveOffsetY = cy / h - scaledCenterY;
 
     renderedBounds = {
       cx,
@@ -1390,6 +1420,14 @@ export function renderApparelMockupCanvas(params: {
       rotationDeg: totalRotationDeg,
       canvasW: w,
       canvasH: h,
+      effectiveOffsetX,
+      effectiveOffsetY,
+      minOffsetX,
+      maxOffsetX,
+      minOffsetY,
+      maxOffsetY,
+      maxCanvasWidthInches,
+      maxCanvasCustomScale,
     };
 
     // Prepare scaled (and optionally flipped) transfer canvas

@@ -94,6 +94,10 @@ type ActiveGesture =
       startClientY: number;
       startOffsetX: number;
       startOffsetY: number;
+      minOffsetX: number;
+      maxOffsetX: number;
+      minOffsetY: number;
+      maxOffsetY: number;
       rectW: number;
       rectH: number;
     }
@@ -104,6 +108,8 @@ type ActiveGesture =
       startDist: number;
       startWidthInches: number;
       startCustomScale: number;
+      maxWidthInches: number;
+      maxCustomScale: number;
       usesWidthInches: boolean;
     }
   | {
@@ -330,15 +336,14 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       if (!g) return;
 
       if (g.kind === 'move') {
-        const sensitivityX = hasZoomCrop && sleeveCloseup ? 0.34 : 0.56;
-        const sensitivityY = hasZoomCrop && sleeveCloseup ? 0.34 : 0.44;
-        const dx = (e.clientX - g.startClientX) / Math.max(1, g.rectW * sensitivityX);
-        const dy = (e.clientY - g.startClientY) / Math.max(1, g.rectH * sensitivityY);
+        const zoom = hasZoomCrop && sleeveCloseup && activeZone?.zoomCrop ? activeZone.zoomCrop.zoom : 1;
+        const dx = (e.clientX - g.startClientX) / Math.max(1, g.rectW * zoom);
+        const dy = (e.clientY - g.startClientY) / Math.max(1, g.rectH * zoom);
 
-        let nextX = Math.max(-0.55, Math.min(0.55, g.startOffsetX + dx));
-        const nextY = Math.max(-0.45, Math.min(0.55, g.startOffsetY + dy));
+        let nextX = Math.max(g.minOffsetX, Math.min(g.maxOffsetX, g.startOffsetX + dx));
+        const nextY = Math.max(g.minOffsetY, Math.min(g.maxOffsetY, g.startOffsetY + dy));
 
-        if (Math.abs(nextX) < 0.014) {
+        if (Math.abs(nextX) < 0.012 && g.minOffsetX <= 0 && g.maxOffsetX >= 0) {
           nextX = 0;
           setSnappedCenterX(true);
         } else {
@@ -358,13 +363,13 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
         if (g.usesWidthInches) {
           const nextWidth = Math.max(
             2,
-            Math.min(24, Math.round(g.startWidthInches * ratio * 10) / 10)
+            Math.min(g.maxWidthInches, Math.round(g.startWidthInches * ratio * 10) / 10)
           );
           onChangeWidthInches(nextWidth);
         } else {
           const nextScale = Math.max(
-            0.45,
-            Math.min(1.85, Math.round(g.startCustomScale * ratio * 100) / 100)
+            0.25,
+            Math.min(g.maxCustomScale, Math.round(g.startCustomScale * ratio * 100) / 100)
           );
           onChangeCustomScale(nextScale);
         }
@@ -406,6 +411,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   }, [
     hasZoomCrop,
     sleeveCloseup,
+    activeZone,
     onChangeOffset,
     onChangeWidthInches,
     onChangeCustomScale,
@@ -420,8 +426,12 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       kind: 'move',
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startOffsetX: offset.x,
-      startOffsetY: offset.y,
+      startOffsetX: bounds ? bounds.effectiveOffsetX : offset.x,
+      startOffsetY: bounds ? bounds.effectiveOffsetY : offset.y,
+      minOffsetX: bounds ? bounds.minOffsetX : -0.5,
+      maxOffsetX: bounds ? bounds.maxOffsetX : 0.5,
+      minOffsetY: bounds ? bounds.minOffsetY : -0.5,
+      maxOffsetY: bounds ? bounds.maxOffsetY : 0.5,
       rectW: rect.width,
       rectH: rect.height,
     };
@@ -446,6 +456,8 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       startDist,
       startWidthInches: widthInches,
       startCustomScale: customScale,
+      maxWidthInches: Math.max(widthInches, bounds ? bounds.maxCanvasWidthInches : 120),
+      maxCustomScale: Math.max(customScale, bounds ? bounds.maxCanvasCustomScale : 5),
       usesWidthInches: isFullTorsoPlacement,
     };
     setActiveGestureKind('resize');
@@ -491,6 +503,26 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   const boxTopPct = bounds ? (bounds.cy / bounds.canvasH) * 100 : 50;
   const boxWidthPct = bounds ? (bounds.drawW / bounds.canvasW) * 100 : 0;
   const boxHeightPct = bounds ? (bounds.drawH / bounds.canvasH) * 100 : 0;
+
+  const canvasMaxWidthInches = bounds
+    ? Math.ceil(bounds.maxCanvasWidthInches * 10) / 10
+    : 48;
+  const sliderMaxWidthInches = Math.max(
+    Math.ceil(canvasMaxWidthInches),
+    Math.ceil(widthInches),
+    24
+  );
+  const maxCustomScale = Math.max(
+    2,
+    bounds ? Math.ceil(bounds.maxCanvasCustomScale * 100) / 100 : 5,
+    customScale
+  );
+  const sliderMinOffsetX = Math.round((bounds?.minOffsetX ?? -0.5) * 100);
+  const sliderMaxOffsetX = Math.round((bounds?.maxOffsetX ?? 0.5) * 100);
+  const sliderMinOffsetY = Math.round((bounds?.minOffsetY ?? -0.5) * 100);
+  const sliderMaxOffsetY = Math.round((bounds?.maxOffsetY ?? 0.5) * 100);
+  const displayOffsetX = bounds ? bounds.effectiveOffsetX : offset.x;
+  const displayOffsetY = bounds ? bounds.effectiveOffsetY : offset.y;
 
   return (
     <div
@@ -637,7 +669,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
         <div className="flex-1 flex flex-col sm:flex-row min-h-0 overflow-hidden">
           {/* Left: Maximized Interactive Apparel Canvas */}
           <div className="flex-1 bg-[var(--bg-canvas-well)] flex flex-col min-w-0 min-h-0 relative">
-            <div className="flex-1 min-h-0 overflow-auto flex p-4 sm:p-8 lg:p-10">
+            <div className="flex-1 min-h-0 overflow-auto flex pt-12 pb-10 px-6 sm:p-12">
               <div
                 ref={stageWrapperRef}
                 onPointerDown={startMoveGesture}
@@ -737,11 +769,11 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                             const grow = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1;
                             if (isFullTorsoPlacement) {
                               onChangeWidthInches(
-                                Math.max(2, Math.min(24, Number((widthInches + grow * 0.25).toFixed(2))))
+                                Math.max(2, Number((widthInches + grow * 0.25).toFixed(2)))
                               );
                             } else {
                               onChangeCustomScale(
-                                Math.max(0.45, Math.min(1.85, Number((customScale + grow * 0.05).toFixed(2))))
+                                Math.max(0.25, Math.min(maxCustomScale, Number((customScale + grow * 0.05).toFixed(2))))
                               );
                             }
                           }
@@ -841,7 +873,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                         type="range"
                         aria-label="Print width"
                         min={2}
-                        max={24}
+                        max={sliderMaxWidthInches}
                         step={0.1}
                         value={widthInches}
                         onChange={(e) => onChangeWidthInches(Number(e.target.value))}
@@ -852,7 +884,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                         aria-label="Increase print width"
                         data-tooltip={`Increase print width by ${formatCompactLength(0.5, unit)}`}
                         onClick={() =>
-                          onChangeWidthInches(Math.min(24, Math.round((widthInches + 0.5) * 10) / 10))
+                          onChangeWidthInches(Math.round((widthInches + 0.5) * 10) / 10)
                         }
                         className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
                       >
@@ -864,7 +896,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                       <span className="text-[var(--text-secondary)]">
                         {formatDims(widthInches, heightInches, unit, 1, 1)}
                       </span>
-                      <span>{formatLength(24, unit, 0, 0)}</span>
+                      <span>{formatLength(sliderMaxWidthInches, unit, 0, 0)}</span>
                     </div>
                   </div>
                 ) : (
@@ -875,7 +907,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                         aria-label="Decrease scale"
                         data-tooltip="Shrink artwork scale by 5%"
                         onClick={() =>
-                          onChangeCustomScale(Math.max(0.45, Math.round((customScale - 0.05) * 100) / 100))
+                          onChangeCustomScale(Math.max(0.25, Math.round((customScale - 0.05) * 100) / 100))
                         }
                         className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
                       >
@@ -884,8 +916,8 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                       <input
                         type="range"
                         aria-label="Artwork scale"
-                        min={45}
-                        max={185}
+                        min={25}
+                        max={Math.round(maxCustomScale * 100)}
                         step={1}
                         value={Math.round(customScale * 100)}
                         onChange={(e) => onChangeCustomScale(Number(e.target.value) / 100)}
@@ -896,7 +928,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                         aria-label="Increase scale"
                         data-tooltip="Enlarge artwork scale by 5%"
                         onClick={() =>
-                          onChangeCustomScale(Math.min(1.85, Math.round((customScale + 0.05) * 100) / 100))
+                          onChangeCustomScale(Math.min(maxCustomScale, Math.round((customScale + 0.05) * 100) / 100))
                         }
                         className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
                       >
@@ -904,7 +936,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                       </button>
                     </div>
                     <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[var(--text-muted)]">
-                      <span>45%</span>
+                      <span>25%</span>
                       <button
                         type="button"
                         data-tooltip="Reset artwork scale back to 100%"
@@ -913,7 +945,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                       >
                         Reset 100%
                       </button>
-                      <span>185%</span>
+                      <span>{Math.round(maxCustomScale * 100)}%</span>
                     </div>
                   </div>
                 )}
@@ -969,7 +1001,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                     Position & Alignment
                   </h3>
                   <span className="text-[11px] font-mono-tabular text-[var(--text-muted)]">
-                    X {Math.round(offset.x * 100)}% · Y {Math.round(offset.y * 100)}%
+                    X {Math.round(displayOffsetX * 100)}% · Y {Math.round(displayOffsetY * 100)}%
                   </span>
                 </div>
 
@@ -979,12 +1011,13 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                     <input
                       type="range"
                       aria-label="Horizontal position"
-                      min={-55}
-                      max={55}
+                      min={sliderMinOffsetX}
+                      max={sliderMaxOffsetX}
+                      disabled={sliderMaxOffsetX <= sliderMinOffsetX}
                       step={1}
-                      value={Math.round(offset.x * 100)}
+                      value={Math.round(displayOffsetX * 100)}
                       onChange={(e) =>
-                        onChangeOffset({ x: Number(e.target.value) / 100, y: offset.y })
+                        onChangeOffset({ x: Number(e.target.value) / 100, y: displayOffsetY })
                       }
                       className="flex-1 studio-slider"
                     />
@@ -994,12 +1027,13 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                     <input
                       type="range"
                       aria-label="Vertical position"
-                      min={-45}
-                      max={55}
+                      min={sliderMinOffsetY}
+                      max={sliderMaxOffsetY}
+                      disabled={sliderMaxOffsetY <= sliderMinOffsetY}
                       step={1}
-                      value={Math.round(offset.y * 100)}
+                      value={Math.round(displayOffsetY * 100)}
                       onChange={(e) =>
-                        onChangeOffset({ x: offset.x, y: Number(e.target.value) / 100 })
+                        onChangeOffset({ x: displayOffsetX, y: Number(e.target.value) / 100 })
                       }
                       className="flex-1 studio-slider"
                     />

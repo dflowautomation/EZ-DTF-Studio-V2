@@ -137,7 +137,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const effectiveChestInches = activeSizeSpec.chestInches + chestOffsetInches;
 
   const minDisplayWidth = unit === 'cm' ? 5.0 : 2;
-  const maxDisplayWidth = unit === 'cm' ? 61.0 : 24;
   const stepDisplayWidth = unit === 'cm' ? 0.5 : 0.25;
   const displayWidthVal = Number(
     inchesToUnit(widthInches, unit).toFixed(unit === 'cm' ? 1 : 2)
@@ -154,7 +153,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const commitWidthDraft = () => {
     const v = parseFloat(widthDraft);
     if (Number.isFinite(v)) {
-      const clampedInches = Math.max(2, Math.min(24, unitToInches(v, unit)));
+      const clampedInches = Math.max(2, unitToInches(v, unit));
       onChangeWidthInches(clampedInches);
       setWidthDraft(
         String(Number(inchesToUnit(clampedInches, unit).toFixed(unit === 'cm' ? 1 : 2)))
@@ -1114,7 +1113,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               id={widthInputId}
               type="number"
               min={minDisplayWidth}
-              max={maxDisplayWidth}
               step={stepDisplayWidth}
               value={widthDraft}
               onChange={(e) => {
@@ -1122,7 +1120,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 const v = parseFloat(e.target.value);
                 if (Number.isFinite(v)) {
                   const inVal = unitToInches(v, unit);
-                  if (inVal >= 2 && inVal <= 24) {
+                  if (inVal >= 2) {
                     onChangeWidthInches(inVal);
                   }
                 }
