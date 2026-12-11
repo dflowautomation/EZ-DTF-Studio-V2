@@ -224,6 +224,11 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   const [aiBusyLabel, setAiBusyLabel] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const aiAbortRef = useRef<AbortController | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [tool]);
 
   // 1. AI Upscale state
   const [upscaleMode, setUpscaleMode] = useState<'photo' | 'graphic' | 'transparent' | 'wonder3'>('graphic');
@@ -1029,12 +1034,13 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
 
   return (
     <div
-      role="dialog"
+      ref={panelRef}
+      role="region"
       aria-label={TOOL_TITLES[tool]}
-      className="fixed lg:absolute z-40 left-3 right-3 bottom-3 sm:left-4 sm:right-auto sm:top-16 sm:bottom-auto lg:left-[262px] xl:left-[286px] lg:top-3 w-auto sm:w-[344px] max-h-[82dvh] lg:max-h-[calc(100%-24px)] bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl shadow-2xl flex flex-col overflow-hidden"
+      className="mt-2.5 w-full shrink-0 bg-[var(--bg-app)] border border-[#3B82F6]/45 rounded-xl shadow-sm flex flex-col overflow-hidden"
     >
       {/* Header */}
-      <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           {tool !== 'extra-menu' &&
             [
@@ -1101,8 +1107,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Body */}
-      <div className="p-3.5 overflow-y-auto space-y-3 text-xs">
+      {/* Tool Body */}
+      <div className="p-3 space-y-3 text-xs">
         {aiError && (
           <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-600 dark:text-red-300 text-[11px] leading-snug">
             {aiError}

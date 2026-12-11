@@ -708,7 +708,6 @@ export default function App() {
         activeTool: tool,
       });
       setWorkspaceTab('studio');
-      setMobileDrawer(null);
     },
     [activeDesign, prepInteractive.activeTool]
   );
@@ -1267,6 +1266,40 @@ export default function App() {
     },
   ];
 
+  const prepToolPanel =
+    prepInteractive.activeTool && activeDesign ? (
+      <PrepToolPopover
+        activeDesignId={activeDesign.id}
+        tool={prepInteractive.activeTool}
+        baseCanvas={prepBaseCanvas}
+        rawSourceCanvas={rawSourceCanvas}
+        interactive={prepInteractive}
+        onPatchInteractive={handlePatchPrepInteractive}
+        onSwitchTool={(nextTool) => {
+          setLastPickedColor(null);
+          setPrepInteractive({
+            ...createInitialPrepInteractiveState(),
+            activeTool: nextTool,
+          });
+        }}
+        onClose={() => {
+          setLastPickedColor(null);
+          setPrepInteractive(createInitialPrepInteractiveState());
+        }}
+        onCommitCanvas={handleCommitPrepCanvas}
+        halftoneEnabled={activeSettings.enabled}
+        committedNoHalftoneCount={activeDesign.noHalftoneStrokes?.length ?? 0}
+        onCommitNoHalftoneStrokes={handleCommitNoHalftoneStrokes}
+        onClearNoHalftoneStrokes={handleClearNoHalftoneStrokes}
+        canUndo={activeHistory.past.length > 0}
+        canRedo={activeHistory.future.length > 0}
+        onUndo={handleUndoPrep}
+        onRedo={handleRedoPrep}
+        onNotify={showToast}
+        lastPickedColor={lastPickedColor}
+      />
+    ) : null;
+
   const leftSidebarProps = {
     designs,
     activeDesignId: activeDesign?.id ?? '',
@@ -1490,7 +1523,10 @@ export default function App() {
           <>
             {/* Docked Left Sidebar on lg+ */}
             <div className="hidden lg:flex h-full shrink-0">
-              <LeftSidebar {...leftSidebarProps} />
+              <LeftSidebar
+                {...leftSidebarProps}
+                activeToolPanel={mobileDrawer === 'left' ? null : prepToolPanel}
+              />
             </div>
 
             {workspaceTab === 'mockup' ? (
@@ -1542,40 +1578,6 @@ export default function App() {
               />
             )}
 
-            {/* Floating Prep Tool Popover positioned beside Left Side Panel */}
-            {prepInteractive.activeTool && activeDesign && (
-              <PrepToolPopover
-                activeDesignId={activeDesign.id}
-                tool={prepInteractive.activeTool}
-                baseCanvas={prepBaseCanvas}
-                rawSourceCanvas={rawSourceCanvas}
-                interactive={prepInteractive}
-                onPatchInteractive={handlePatchPrepInteractive}
-                onSwitchTool={(nextTool) => {
-                  setLastPickedColor(null);
-                  setPrepInteractive({
-                    ...createInitialPrepInteractiveState(),
-                    activeTool: nextTool,
-                  });
-                }}
-                onClose={() => {
-                  setLastPickedColor(null);
-                  setPrepInteractive(createInitialPrepInteractiveState());
-                }}
-                onCommitCanvas={handleCommitPrepCanvas}
-                halftoneEnabled={activeSettings.enabled}
-                committedNoHalftoneCount={activeDesign.noHalftoneStrokes?.length ?? 0}
-                onCommitNoHalftoneStrokes={handleCommitNoHalftoneStrokes}
-                onClearNoHalftoneStrokes={handleClearNoHalftoneStrokes}
-                canUndo={activeHistory.past.length > 0}
-                canRedo={activeHistory.future.length > 0}
-                onUndo={handleUndoPrep}
-                onRedo={handleRedoPrep}
-                onNotify={showToast}
-                lastPickedColor={lastPickedColor}
-              />
-            )}
-
             {/* Docked Right Inspector on xl+ */}
             <div className="hidden xl:flex h-full shrink-0">
               <RightInspector {...rightInspectorProps} />
@@ -1592,6 +1594,7 @@ export default function App() {
                 <div className="h-full shadow-2xl">
                   <LeftSidebar
                     {...leftSidebarProps}
+                    activeToolPanel={prepToolPanel}
                     onCloseDrawer={() => setMobileDrawer(null)}
                   />
                 </div>

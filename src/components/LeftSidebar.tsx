@@ -78,6 +78,7 @@ interface LeftSidebarProps {
   onUndo: () => void;
   onRedo: () => void;
   onDownloadVectorSvg: () => void;
+  activeToolPanel?: React.ReactNode;
   onCloseDrawer?: () => void;
 }
 
@@ -118,6 +119,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onUndo,
   onRedo,
   onDownloadVectorSvg,
+  activeToolPanel,
   onCloseDrawer,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -178,6 +180,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     else onFlattenToColor(null);
   };
 
+  const isAiToolActive =
+    activePrepTool === 'ai-upscale' ||
+    activePrepTool === 'ai-edit' ||
+    activePrepTool === 'ai-vector';
+
   const isExtraSubToolActive =
     activePrepTool === 'extra-menu' ||
     activePrepTool === 'sat-contrast' ||
@@ -191,8 +198,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     activePrepTool === 'add-mark' ||
     activePrepTool === 'move-element';
 
+  const isArtworkPrepToolActive = Boolean(activePrepTool) && !isAiToolActive;
+
   return (
-    <aside className="w-[min(300px,86vw)] lg:w-[252px] xl:w-[276px] h-full shrink-0 bg-[var(--bg-panel)] border-r border-[var(--border-subtle)] flex flex-col overflow-y-auto">
+    <aside className="w-[min(320px,88vw)] lg:w-[288px] xl:w-[312px] h-full shrink-0 bg-[var(--bg-panel)] border-r border-[var(--border-subtle)] flex flex-col overflow-y-auto">
       {onCloseDrawer && (
         <div className="lg:hidden sticky top-0 z-10 px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex items-center justify-between">
           <span className="text-xs font-semibold text-[var(--text-primary)] tracking-wide">
@@ -211,7 +220,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       )}
 
       {/* Section 1: Artwork Files + Undo/Redo */}
-      <section className="p-4 border-b border-[var(--border-subtle)]">
+      <section className="p-4 border-b border-[var(--border-subtle)] shrink-0">
         <div className="flex items-center justify-between gap-2 mb-3">
           <h2 className="text-xs font-semibold text-[var(--text-secondary)] tracking-wide">
             Artwork Files
@@ -343,7 +352,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       </section>
 
       {/* Section 2: AI Prep Tools (Printer Growth Side Panel) */}
-      <section className="p-4 border-b border-[var(--border-subtle)] space-y-2">
+      <section className="p-4 border-b border-[var(--border-subtle)] space-y-2 shrink-0">
         <div className="flex items-center justify-between mb-1">
           <h2 className="text-xs font-semibold text-[var(--text-secondary)] tracking-wide">
             AI Prep Tools
@@ -406,10 +415,12 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </span>
           <ChevronRight className="w-3.5 h-3.5 opacity-60" />
         </button>
+
+        {isAiToolActive && activeToolPanel}
       </section>
 
       {/* Section 3: Background Preview + Semi-Transparent + Flatten */}
-      <section className="p-4 border-b border-[var(--border-subtle)] space-y-3">
+      <section className="p-4 border-b border-[var(--border-subtle)] space-y-3 shrink-0">
         <div>
           <div className="flex items-center justify-between mb-2">
             <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -595,7 +606,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       </section>
 
       {/* Section 4: Direct DTF Prep Tools (Background Remove, Eraser, Crop, Brighten, Extra Features) */}
-      <section className="p-4 border-b border-[var(--border-subtle)] space-y-1.5">
+      <section className="p-4 border-b border-[var(--border-subtle)] space-y-1.5 shrink-0">
         <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
           Artwork Prep Tools
         </div>
@@ -661,10 +672,12 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </button>
           );
         })}
+
+        {isArtworkPrepToolActive && activeToolPanel}
       </section>
 
       {/* Section 5: Garment Variation */}
-      <section className="p-4 border-b border-[var(--border-subtle)]">
+      <section className="p-4 border-b border-[var(--border-subtle)] shrink-0">
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-xs font-semibold text-[var(--text-secondary)] tracking-wide">
             Shirt Variation
@@ -945,7 +958,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       </section>
 
       {/* Section 6: Actual Print Size (300 DPI) */}
-      <section className="p-4">
+      <section className="p-4 shrink-0">
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-xs font-semibold text-[var(--text-secondary)] tracking-wide">
             Actual Size · 300 DPI
