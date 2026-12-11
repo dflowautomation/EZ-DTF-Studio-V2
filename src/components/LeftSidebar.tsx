@@ -359,37 +359,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         <button
           type="button"
           disabled={!activeDesign}
-          onClick={() => onOpenPrepTool('ai-upscale')}
-          data-tooltip="Upscale artwork locally up to 4K for crisp 300 DPI DTF prints (no API key needed)"
-          className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${activePrepTool === 'ai-upscale'
-              ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-              : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
-            }`}
-        >
-          <span className="inline-flex items-center gap-2 min-w-0">
-            <Sparkles className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
-            <span className="truncate">4K Upscale</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 shrink-0">
-            <span
-              className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${activePrepTool === 'ai-upscale'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
-                }`}
-            >
-              Local
-            </span>
-            <ChevronRight
-              className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-upscale' ? 'opacity-90 rotate-90' : 'opacity-60'
-                }`}
-            />
-          </span>
-        </button>
-        {activePrepTool === 'ai-upscale' && activeToolPanel}
-
-        <button
-          type="button"
-          disabled={!activeDesign}
           onClick={() => onOpenPrepTool('ai-edit')}
           data-tooltip="Edit the full design or a masked region with your own Gemini or OpenRouter API key"
           className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${activePrepTool === 'ai-edit'
@@ -419,37 +388,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </span>
         </button>
         {activePrepTool === 'ai-edit' && activeToolPanel}
-
-        <button
-          type="button"
-          disabled={!activeDesign}
-          onClick={() => onOpenPrepTool('ai-vector')}
-          data-tooltip="Convert artwork or a selection into layered SVG paths locally in your browser (no API key needed)"
-          className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${activePrepTool === 'ai-vector'
-              ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-              : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
-            }`}
-        >
-          <span className="inline-flex items-center gap-2 min-w-0">
-            <PenTool className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            <span className="truncate">Vectorize SVG</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 shrink-0">
-            <span
-              className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${activePrepTool === 'ai-vector'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
-                }`}
-            >
-              Local
-            </span>
-            <ChevronRight
-              className={`w-3.5 h-3.5 transition-transform ${activePrepTool === 'ai-vector' ? 'opacity-90 rotate-90' : 'opacity-60'
-                }`}
-            />
-          </span>
-        </button>
-        {activePrepTool === 'ai-vector' && activeToolPanel}
       </section>
 
       {/* Section 3: Background Preview + Semi-Transparent + Flatten */}
@@ -631,7 +569,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         </div>
       </section>
 
-      {/* Section 4: Direct DTF Prep Tools (Background Remove, Eraser, Crop, Brighten, Extra Features) */}
+      {/* Section 4: Direct DTF Prep Tools (4K Upscale, Vectorize SVG, Background Remove, Eraser, Crop, Brighten, Extra Features) */}
       <section className="p-4 border-b border-[var(--border-subtle)] space-y-1.5 shrink-0">
         <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
           Artwork Prep Tools
@@ -640,48 +578,74 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         {(
           [
             {
-              id: 'bg-remove' as PrepToolId,
+              id: 'ai-upscale',
+              label: '4K Upscale',
+              icon: Sparkles,
+              iconClass: 'text-fuchsia-400',
+              badge: 'Local',
+              tip: 'Upscale artwork locally up to 4K for crisp 300 DPI DTF prints (no API key needed)',
+              active: activePrepTool === 'ai-upscale',
+            },
+            {
+              id: 'ai-vector',
+              label: 'Vectorize SVG',
+              icon: PenTool,
+              iconClass: 'text-cyan-400',
+              badge: 'Local',
+              tip: 'Convert artwork or a selection into layered SVG paths locally in your browser (no API key needed)',
+              active: activePrepTool === 'ai-vector',
+            },
+            {
+              id: 'bg-remove',
               label: 'Background Remove',
               icon: ImageMinus,
               tip: 'Remove backgrounds by color, auto flood-fill, outer edge choke, or AI cutout',
               active: activePrepTool === 'bg-remove',
             },
             {
-              id: 'eraser' as PrepToolId,
+              id: 'eraser',
               label: 'Eraser',
               icon: Eraser,
               tip: 'Erase parts of the design, halftone dots, or distress borders directly on canvas',
               active: activePrepTool === 'eraser',
             },
             {
-              id: 'add-halftone' as PrepToolId,
+              id: 'add-halftone',
               label: 'Add Halftone',
               icon: Grip,
               tip: 'Manually add halftone dots by picking a color or brushing an area (full area or faded edges)',
               active: activePrepTool === 'add-halftone',
             },
             {
-              id: 'crop' as PrepToolId,
+              id: 'crop',
               label: 'Crop',
               icon: Crop,
               tip: 'Auto-crop empty space, manually crop a box, or add transparent margins',
               active: activePrepTool === 'crop',
             },
             {
-              id: 'brighten' as PrepToolId,
+              id: 'brighten',
               label: 'Brighten Design',
               icon: Sun,
               tip: 'Lift overall brightness and white point with live before/after comparison',
               active: activePrepTool === 'brighten',
             },
             {
-              id: 'extra-menu' as PrepToolId,
+              id: 'extra-menu',
               label: 'Extra Features',
               icon: Sliders,
               tip: 'Open Color, Clean Up, 17 Effects, Add Mark, and Move Element tools',
               active: isExtraSubToolActive,
             },
-          ] as const
+          ] as Array<{
+            id: PrepToolId;
+            label: string;
+            icon: React.ComponentType<{ className?: string }>;
+            iconClass?: string;
+            badge?: string;
+            tip: string;
+            active: boolean;
+          }>
         ).map((item) => {
           const Icon = item.icon;
           return (
@@ -696,14 +660,28 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--border-hover)]'
                   }`}
               >
-                <span className="inline-flex items-center gap-2">
-                  <Icon className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                  <span>{item.label}</span>
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 ${item.iconClass ?? 'opacity-85'}`}
+                  />
+                  <span className="truncate">{item.label}</span>
                 </span>
-                <ChevronRight
-                  className={`w-3.5 h-3.5 transition-transform ${item.active ? 'opacity-90 rotate-90' : 'opacity-60'
-                    }`}
-                />
+                <span className="inline-flex items-center gap-1.5 shrink-0">
+                  {item.badge && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${item.active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                        }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 transition-transform ${item.active ? 'opacity-90 rotate-90' : 'opacity-60'
+                      }`}
+                  />
+                </span>
               </button>
               {item.active && activeToolPanel}
             </React.Fragment>
