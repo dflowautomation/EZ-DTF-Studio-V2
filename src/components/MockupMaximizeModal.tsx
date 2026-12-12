@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -17,6 +17,11 @@ import {
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
+import {
+  MOCKUP_ZOOM_STEP,
+  MockupZoomControls,
+  clampMockupZoom,
+} from './MockupZoomControls';
 import {
   DARK_FABRIC_SWATCHES,
   LIGHT_FABRIC_SWATCHES,
@@ -188,12 +193,65 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   const [activeGestureKind, setActiveGestureKind] = useState<ActiveGesture['kind'] | null>(null);
   const [snappedCenterX, setSnappedCenterX] = useState<boolean>(false);
   const [hoverPos, setHoverPos] = useState<{ nx: number; ny: number } | null>(null);
+  const [modalZoom, setModalZoom] = useState<number>(1);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const loupeRef = useRef<HTMLCanvasElement>(null);
   const stageWrapperRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<ActiveGesture | null>(null);
+  const pendingScrollCenterRef = useRef<{ rx: number; ry: number } | null>(null);
+
+  const updateModalZoom = useCallback((updater: (prev: number) => number) => {
+    const el = scrollContainerRef.current;
+    if (el && el.scrollWidth > 0 && el.scrollHeight > 0) {
+      pendingScrollCenterRef.current = {
+        rx: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth,
+        ry: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight,
+      };
+    }
+    setModalZoom((prev) => clampMockupZoom(updater(prev)));
+  }, []);
+
+  // Measure modal scroll viewport for exact layout-based zoom sizing
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      setViewportSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Keep focal center stable when zooming in or out inside the modal
+  useLayoutEffect(() => {
+    const pending = pendingScrollCenterRef.current;
+    if (!pending) return;
+    pendingScrollCenterRef.current = null;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollLeft = Math.max(0, pending.rx * el.scrollWidth - el.clientWidth / 2);
+    el.scrollTop = Math.max(0, pending.ry * el.scrollHeight - el.clientHeight / 2);
+  }, [modalZoom]);
+
+  // Support Ctrl/Cmd + mouse wheel zoom on the modal canvas without hijacking normal scroll
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? MOCKUP_ZOOM_STEP : -MOCKUP_ZOOM_STEP;
+      updateModalZoom((prev) => prev + delta);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [updateModalZoom]);
 
   // Focus trap, initial focus, focus restoration & Escape key handling
   useEffect(() => {
@@ -212,6 +270,25 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
         e.stopPropagation();
         onMinimize();
         return;
+      }
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+      const isTextInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+      if (!isTextInput) {
+        if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          updateModalZoom((prev) => prev + MOCKUP_ZOOM_STEP);
+          return;
+        }
+        if (e.key === '-') {
+          e.preventDefault();
+          updateModalZoom((prev) => prev - MOCKUP_ZOOM_STEP);
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          updateModalZoom(() => 1);
+          return;
+        }
       }
       if (e.key === 'Tab' && dialogEl) {
         const focusables = Array.from(
@@ -240,7 +317,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
         previousFocused.focus();
       }
     };
-  }, [onMinimize]);
+  }, [onMinimize, updateModalZoom]);
 
   // Render high-res mockup inside modal & capture exact rendered transfer bounds
   useEffect(() => {
@@ -524,6 +601,21 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   const displayOffsetX = bounds ? bounds.effectiveOffsetX : offset.x;
   const displayOffsetY = bounds ? bounds.effectiveOffsetY : offset.y;
 
+  let modalZoomStyle: React.CSSProperties | undefined;
+  if (activeTemplate && viewportSize.w > 0 && viewportSize.h > 0) {
+    const padX = viewportSize.w >= 640 ? 96 : 48;
+    const padY = viewportSize.w >= 640 ? 96 : 88;
+    const availW = Math.max(160, viewportSize.w - padX);
+    const availH = Math.max(160, viewportSize.h - padY);
+    const ar = activeTemplate.width / Math.max(1, activeTemplate.height);
+    const fitH = Math.min(availH, availW / ar);
+    const fitW = fitH * ar;
+    modalZoomStyle = {
+      width: `${Math.round(fitW * modalZoom)}px`,
+      height: `${Math.round(fitH * modalZoom)}px`,
+    };
+  }
+
   return (
     <div
       ref={dialogRef}
@@ -669,13 +761,25 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
         <div className="flex-1 flex flex-col sm:flex-row min-h-0 overflow-hidden">
           {/* Left: Maximized Interactive Apparel Canvas */}
           <div className="flex-1 bg-[var(--bg-canvas-well)] flex flex-col min-w-0 min-h-0 relative">
-            <div className="flex-1 min-h-0 overflow-auto flex pt-12 pb-10 px-6 sm:p-12">
+            <MockupZoomControls
+              zoom={modalZoom}
+              onZoomIn={() => updateModalZoom((prev) => prev + MOCKUP_ZOOM_STEP)}
+              onZoomOut={() => updateModalZoom((prev) => prev - MOCKUP_ZOOM_STEP)}
+              onResetZoom={() => updateModalZoom(() => 1)}
+              ariaScope={`maximized ${isWhite ? 'Light' : 'Dark'} ${apparel.label}`}
+              className="absolute top-3 left-3 z-20"
+            />
+
+            <div
+              ref={scrollContainerRef}
+              className="flex-1 min-h-0 overflow-auto flex pt-12 pb-10 px-6 sm:p-12"
+            >
               <div
                 ref={stageWrapperRef}
                 onPointerDown={startMoveGesture}
                 onPointerMove={handleStagePointerMove}
                 onPointerLeave={() => setHoverPos(null)}
-                className={`relative m-auto inline-block select-none touch-none rounded-xl shadow-xl ${
+                className={`relative m-auto inline-block select-none touch-none rounded-xl shadow-xl shrink-0 ${
                   loupeActive
                     ? 'cursor-none'
                     : activeGestureKind === 'move'
@@ -685,11 +789,16 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
               >
                 <canvas
                   ref={canvasRef}
-                  className={`block w-auto h-auto max-w-full object-contain rounded-xl ${
-                    showMobileControls
-                      ? 'max-h-[44dvh] sm:max-h-[78dvh]'
-                      : 'max-h-[65dvh] sm:max-h-[78dvh]'
-                  }`}
+                  style={modalZoomStyle}
+                  className={
+                    modalZoomStyle
+                      ? 'block rounded-xl'
+                      : `block w-auto h-auto max-w-full object-contain rounded-xl ${
+                          showMobileControls
+                            ? 'max-h-[44dvh] sm:max-h-[78dvh]'
+                            : 'max-h-[65dvh] sm:max-h-[78dvh]'
+                        }`
+                  }
                 />
 
                 {loadingTemplates && (

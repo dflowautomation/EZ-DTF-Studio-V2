@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -10,6 +10,11 @@ import {
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
+import {
+  MOCKUP_ZOOM_STEP,
+  MockupZoomControls,
+  clampMockupZoom,
+} from './MockupZoomControls';
 import {
   APPAREL_CATALOG,
   DARK_FABRIC_SWATCHES,
@@ -105,7 +110,26 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   const blackCanvasRef = useRef<HTMLCanvasElement>(null);
   const whiteLoupeRef = useRef<HTMLCanvasElement>(null);
   const blackLoupeRef = useRef<HTMLCanvasElement>(null);
+  const whiteScrollRef = useRef<HTMLDivElement>(null);
+  const blackScrollRef = useRef<HTMLDivElement>(null);
   const latestBoundsRef = useRef<RenderedTransferBounds | null>(null);
+
+  const [zoomByVariation, setZoomByVariation] = useState<Record<GarmentVariation, number>>({
+    white: 1,
+    black: 1,
+  });
+  const [viewportSizeByVar, setViewportSizeByVar] = useState<
+    Record<GarmentVariation, { w: number; h: number }>
+  >({
+    white: { w: 0, h: 0 },
+    black: { w: 0, h: 0 },
+  });
+  const pendingScrollCenterRef = useRef<
+    Record<GarmentVariation, { rx: number; ry: number } | null>
+  >({
+    white: null,
+    black: null,
+  });
 
   const [hoverInfo, setHoverInfo] = useState<{
     variation: GarmentVariation;
@@ -157,6 +181,86 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     setFlipTransferX(false);
     setFlipTransferY(false);
   }, []);
+
+  const setVariationZoom = useCallback(
+    (v: GarmentVariation, updater: (prev: number) => number) => {
+      const el = v === 'white' ? whiteScrollRef.current : blackScrollRef.current;
+      if (el && el.scrollWidth > 0 && el.scrollHeight > 0) {
+        pendingScrollCenterRef.current[v] = {
+          rx: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth,
+          ry: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight,
+        };
+      }
+      setZoomByVariation((prev) => ({
+        ...prev,
+        [v]: clampMockupZoom(updater(prev[v])),
+      }));
+    },
+    []
+  );
+
+  // Measure each garment viewport so zoomed canvas dimensions remain exact & centered
+  useEffect(() => {
+    const entries: Array<[GarmentVariation, HTMLDivElement | null]> = [
+      ['white', whiteScrollRef.current],
+      ['black', blackScrollRef.current],
+    ];
+    const observer = new ResizeObserver(() => {
+      setViewportSizeByVar((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const [v, el] of entries) {
+          if (!el) continue;
+          const w = el.clientWidth;
+          const h = el.clientHeight;
+          if (prev[v].w !== w || prev[v].h !== h) {
+            next[v] = { w, h };
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+    for (const [, el] of entries) {
+      if (el) observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, [viewMode]);
+
+  // Keep viewport centered around the previous focal point after zooming
+  useLayoutEffect(() => {
+    for (const v of ['white', 'black'] as GarmentVariation[]) {
+      const pending = pendingScrollCenterRef.current[v];
+      if (!pending) continue;
+      pendingScrollCenterRef.current[v] = null;
+      const el = v === 'white' ? whiteScrollRef.current : blackScrollRef.current;
+      if (!el) continue;
+      el.scrollLeft = Math.max(0, pending.rx * el.scrollWidth - el.clientWidth / 2);
+      el.scrollTop = Math.max(0, pending.ry * el.scrollHeight - el.clientHeight / 2);
+    }
+  }, [zoomByVariation]);
+
+  // Support Ctrl/Cmd + mouse wheel zoom on each garment window without hijacking normal scroll
+  useEffect(() => {
+    const cleanups: Array<() => void> = [];
+    for (const [v, el] of [
+      ['white', whiteScrollRef.current] as const,
+      ['black', blackScrollRef.current] as const,
+    ]) {
+      if (!el) continue;
+      const onWheel = (e: WheelEvent) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? MOCKUP_ZOOM_STEP : -MOCKUP_ZOOM_STEP;
+        setVariationZoom(v, (prev) => prev + delta);
+      };
+      el.addEventListener('wheel', onWheel, { passive: false });
+      cleanups.push(() => el.removeEventListener('wheel', onWheel));
+    }
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  }, [viewMode, setVariationZoom]);
 
   // When switching apparel, keep the same placement if valid, otherwise use apparel's default
   const handleSelectApparel = (nextId: ApparelType) => {
@@ -502,8 +606,24 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     const activeSwatch = isWhite ? activeLightSwatch : activeDarkSwatch;
     const canvasRef = isWhite ? whiteCanvasRef : blackCanvasRef;
     const loupeRef = isWhite ? whiteLoupeRef : blackLoupeRef;
+    const scrollRef = isWhite ? whiteScrollRef : blackScrollRef;
     const activeTemplate = isWhite ? whiteTemplate : blackTemplate;
     const isHovered = hoverInfo?.variation === v;
+    const cardZoom = zoomByVariation[v];
+    const vp = viewportSizeByVar[v];
+    let zoomedStyle: React.CSSProperties | undefined;
+    if (activeTemplate && vp.w > 0 && vp.h > 0) {
+      const pad = vp.w >= 640 ? 32 : 24;
+      const availW = Math.max(120, vp.w - pad);
+      const availH = Math.max(120, vp.h - pad);
+      const ar = activeTemplate.width / Math.max(1, activeTemplate.height);
+      const fitH = Math.min(availH, availW / ar);
+      const fitW = fitH * ar;
+      zoomedStyle = {
+        width: `${Math.round(fitW * cardZoom)}px`,
+        height: `${Math.round(fitH * cardZoom)}px`,
+      };
+    }
 
     return (
       <div
@@ -565,7 +685,22 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
         </div>
 
         {/* Interactive Studio Garment Canvas */}
-        <div className="flex-1 min-h-[260px] sm:min-h-[320px] bg-[var(--bg-canvas-well)] flex items-center justify-center p-3 sm:p-4 relative">
+        <div
+          className={`relative overflow-hidden bg-[var(--bg-canvas-well)] ${
+            viewMode === 'both'
+              ? 'h-[360px] sm:h-[480px] lg:h-[540px] xl:h-[600px]'
+              : 'h-[420px] sm:h-[560px] lg:h-[660px] xl:h-[720px]'
+          }`}
+        >
+          <MockupZoomControls
+            zoom={cardZoom}
+            onZoomIn={() => setVariationZoom(v, (prev) => prev + MOCKUP_ZOOM_STEP)}
+            onZoomOut={() => setVariationZoom(v, (prev) => prev - MOCKUP_ZOOM_STEP)}
+            onResetZoom={() => setVariationZoom(v, () => 1)}
+            ariaScope={`${isWhite ? 'Light' : 'Dark'} ${activeApparel.label}`}
+            className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-10"
+          />
+
           <button
             type="button"
             onClick={() => setMaximizedVariation(v)}
@@ -578,24 +713,33 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
           </button>
 
           <div
-            onPointerDown={handlePointerDown}
-            onPointerMove={(e) => handlePointerMove(e, v)}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            onPointerLeave={() => {
-              handlePointerUp();
-              setHoverInfo((prev) => (prev?.variation === v ? null : prev));
-            }}
-            className={`relative inline-block select-none overflow-hidden rounded-lg ${loupeActive ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'
-              }`}
+            ref={scrollRef}
+            className="w-full h-full overflow-auto flex p-3 sm:p-4"
           >
-            <canvas
-              ref={canvasRef}
-              className={`block w-auto h-auto max-w-full object-contain rounded-lg ${viewMode === 'both'
-                  ? 'max-h-[520px] xl:max-h-[580px]'
-                  : 'max-h-[640px] xl:max-h-[700px]'
+            <div
+              onPointerDown={handlePointerDown}
+              onPointerMove={(e) => handlePointerMove(e, v)}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              onPointerLeave={() => {
+                handlePointerUp();
+                setHoverInfo((prev) => (prev?.variation === v ? null : prev));
+              }}
+              className={`relative m-auto inline-block select-none overflow-hidden rounded-lg shrink-0 ${loupeActive ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'
                 }`}
-            />
+            >
+              <canvas
+                ref={canvasRef}
+                style={zoomedStyle}
+                className={
+                  zoomedStyle
+                    ? 'block rounded-lg'
+                    : `block w-auto h-auto max-w-full object-contain rounded-lg ${viewMode === 'both'
+                        ? 'max-h-[520px] xl:max-h-[580px]'
+                        : 'max-h-[640px] xl:max-h-[700px]'
+                      }`
+                }
+              />
 
             {loadingTemplates && (
               <div className="absolute inset-0 bg-[#101319]/80 flex items-center justify-center text-xs text-neutral-300">
@@ -634,6 +778,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
             )}
           </div>
         </div>
+      </div>
 
         {/* Card Footer: Placement Info + Save Mockup */}
         <div className="px-3 sm:px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex flex-wrap items-center justify-between gap-2 sm:gap-3">
