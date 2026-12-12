@@ -49,7 +49,7 @@ export const MockupZoomControls: React.FC<MockupZoomControlsProps> = ({
         disabled={zoom === 1}
         aria-label={`Reset ${ariaScope} zoom to 100%`}
         data-tooltip="Reset zoom to 100% Fit"
-        className="font-mono-tabular text-[11px] min-w-[44px] px-1.5 py-1 rounded text-center text-[var(--text-primary)] hover:bg-[var(--bg-btn-hover)] disabled:opacity-75 disabled:cursor-default transition-colors cursor-pointer"
+        className="font-mono-tabular text-[11px] min-w-[40px] sm:min-w-[44px] px-1 sm:px-1.5 py-1 rounded text-center text-[var(--text-primary)] hover:bg-[var(--bg-btn-hover)] disabled:opacity-75 disabled:cursor-default transition-colors cursor-pointer"
       >
         {Math.round(zoom * 100)}%
       </button>

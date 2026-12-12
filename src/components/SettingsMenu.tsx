@@ -184,11 +184,11 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
           className="absolute right-0 mt-2 w-[min(360px,calc(100vw-24px))] max-h-[calc(100dvh-76px)] overflow-y-auto rounded-xl bg-[var(--bg-panel)] border border-[var(--border-strong)] shadow-2xl z-50"
         >
           {/* Header */}
-          <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex items-center justify-between">
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[var(--text-primary)] tracking-wide">
               Settings
             </span>
-            <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 shrink-0">
               <img
                 src="/logo.png"
                 alt=""

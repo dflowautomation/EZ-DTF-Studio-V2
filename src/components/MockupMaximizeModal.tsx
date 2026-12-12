@@ -194,7 +194,10 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   const [snappedCenterX, setSnappedCenterX] = useState<boolean>(false);
   const [hoverPos, setHoverPos] = useState<{ nx: number; ny: number } | null>(null);
   const [modalZoom, setModalZoom] = useState<number>(1);
-  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [viewportSize, setViewportSize] = useState<{ availW: number; availH: number }>({
+    availW: 0,
+    availH: 0,
+  });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const loupeRef = useRef<HTMLCanvasElement>(null);
@@ -215,14 +218,19 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
     setModalZoom((prev) => clampMockupZoom(updater(prev)));
   }, []);
 
-  // Measure modal scroll viewport for exact layout-based zoom sizing
+  // Measure modal scroll viewport (minus exact CSS padding) so 100% Fit never overflows
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
     const observer = new ResizeObserver(() => {
-      const w = el.clientWidth;
-      const h = el.clientHeight;
-      setViewportSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      const cs = window.getComputedStyle(el);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      const availW = Math.max(140, el.clientWidth - padX);
+      const availH = Math.max(140, el.clientHeight - padY);
+      setViewportSize((prev) =>
+        prev.availW === availW && prev.availH === availH ? prev : { availW, availH }
+      );
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -495,8 +503,11 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
     onChangeExtraRotationDeg,
   ]);
 
-  const startMoveGesture = (e: React.PointerEvent) => {
+  const startMoveGesture = (e: React.PointerEvent, fromTransformBox = false) => {
     if (loupeActive || !stageWrapperRef.current) return;
+    if (e.pointerType === 'touch' && modalZoom > 1 && !fromTransformBox) {
+      return;
+    }
     e.preventDefault();
     const rect = stageWrapperRef.current.getBoundingClientRect();
     gestureRef.current = {
@@ -602,17 +613,13 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   const displayOffsetY = bounds ? bounds.effectiveOffsetY : offset.y;
 
   let modalZoomStyle: React.CSSProperties | undefined;
-  if (activeTemplate && viewportSize.w > 0 && viewportSize.h > 0) {
-    const padX = viewportSize.w >= 640 ? 96 : 48;
-    const padY = viewportSize.w >= 640 ? 96 : 88;
-    const availW = Math.max(160, viewportSize.w - padX);
-    const availH = Math.max(160, viewportSize.h - padY);
+  if (activeTemplate && viewportSize.availW > 0 && viewportSize.availH > 0) {
     const ar = activeTemplate.width / Math.max(1, activeTemplate.height);
-    const fitH = Math.min(availH, availW / ar);
+    const fitH = Math.min(viewportSize.availH, viewportSize.availW / ar);
     const fitW = fitH * ar;
     modalZoomStyle = {
-      width: `${Math.round(fitW * modalZoom)}px`,
-      height: `${Math.round(fitH * modalZoom)}px`,
+      width: `${Math.floor(fitW * modalZoom)}px`,
+      height: `${Math.floor(fitH * modalZoom)}px`,
     };
   }
 
@@ -626,11 +633,11 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onMinimize();
       }}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5 outline-none"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-1.5 sm:p-4 outline-none"
     >
-      <div className="w-full max-w-[1380px] h-[calc(100dvh-16px)] sm:h-[calc(100dvh-40px)] bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-[1380px] h-[calc(100dvh-12px)] sm:h-[calc(100dvh-32px)] bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         {/* Modal Header */}
-        <div className="px-3 sm:px-5 py-2.5 sm:py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <div className="px-2.5 sm:px-4 py-2 sm:py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center justify-between gap-1.5 sm:gap-2.5 shrink-0">
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <h2 className="text-sm font-semibold text-[var(--text-primary)] truncate">
@@ -692,13 +699,14 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>Controls</span>
+              <span className="hidden sm:inline">Controls</span>
             </button>
 
             <button
               type="button"
               disabled={loupeActive}
               onClick={() => setShowGuides((v) => !v)}
+              aria-label={showGuides ? 'Hide transform guides' : 'Show transform guides'}
               data-tooltip={
                 loupeActive
                   ? 'Turn off Loupe to toggle on-canvas guides'
@@ -706,40 +714,42 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                   ? 'Hide on-canvas resize and rotation handles'
                   : 'Show on-canvas resize and rotation handles'
               }
-              className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 ${
+              className={`px-2 sm:px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 ${
                 showGuides && !loupeActive
                   ? 'bg-[var(--bg-active)] border-[var(--border-strong)] text-[var(--text-primary)]'
                   : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               {showGuides ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">Guides</span>
+              <span className="hidden md:inline">Guides</span>
             </button>
 
             <button
               type="button"
+              aria-label={loupeActive ? 'Disable 4.5× fabric loupe' : 'Enable 4.5× fabric loupe'}
               data-tooltip={
                 loupeActive
                   ? 'Turn off the 4.5× fabric halftone loupe'
                   : 'Inspect halftone dots on fabric at 4.5× zoom'
               }
               onClick={() => setLoupeActive((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                 loupeActive
                   ? 'bg-[#2563EB] border-[#2563EB] text-white'
                   : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <Search className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Loupe</span>
+              <span className="hidden md:inline">Loupe</span>
             </button>
 
             <button
               type="button"
               disabled={loadingTemplates || !activeTemplate}
+              aria-label="Save maximized mockup as PNG"
               data-tooltip="Save this maximized garment mockup as a PNG image"
               onClick={() => onSaveMockup(canvasRef.current, variation)}
-              className="px-2.5 py-1.5 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="px-2 sm:px-2.5 py-1.5 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden md:inline">Save PNG</span>
@@ -749,7 +759,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
               type="button"
               onClick={onMinimize}
               data-tooltip="Minimize and return to the side-by-side mockup preview (Esc)"
-              className="px-3 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-2.5 sm:px-3 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Minimize2 className="w-3.5 h-3.5" />
               <span>Minimize</span>
@@ -772,14 +782,16 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
 
             <div
               ref={scrollContainerRef}
-              className="flex-1 min-h-0 overflow-auto flex pt-12 pb-10 px-6 sm:p-12"
+              className="flex-1 min-h-0 overflow-auto flex pt-12 pb-6 px-4 sm:pt-14 sm:pb-8 sm:px-8 lg:p-12"
             >
               <div
                 ref={stageWrapperRef}
                 onPointerDown={startMoveGesture}
                 onPointerMove={handleStagePointerMove}
                 onPointerLeave={() => setHoverPos(null)}
-                className={`relative m-auto inline-block select-none touch-none rounded-xl shadow-xl shrink-0 ${
+                className={`relative m-auto inline-block select-none rounded-xl shadow-xl shrink-0 ${
+                  modalZoom > 1 ? '' : 'touch-none'
+                } ${
                   loupeActive
                     ? 'cursor-none'
                     : activeGestureKind === 'move'
@@ -818,8 +830,11 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                 {/* Interactive Artwork Transform Frame (Move + 4 Corner Resize + Top Rotate) */}
                 {showGuides && !loupeActive && !loadingTemplates && bounds && bounds.drawW > 0 && (
                   <div
-                    onPointerDown={startMoveGesture}
-                    className="absolute border-2 border-[#3B82F6] bg-[#3B82F6]/[0.04] hover:bg-[#3B82F6]/[0.08] transition-colors cursor-move"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      startMoveGesture(e, true);
+                    }}
+                    className="absolute touch-none border-2 border-[#3B82F6] bg-[#3B82F6]/[0.04] hover:bg-[#3B82F6]/[0.08] transition-colors cursor-move"
                     style={{
                       left: `${boxLeftPct}%`,
                       top: `${boxTopPct}%`,

@@ -1752,22 +1752,22 @@ export default function App() {
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden transition-colors duration-150">
       {/* Responsive Top Navigation Bar */}
-      <header className="h-11 sm:h-12 lg:h-14 px-2.5 sm:px-5 xl:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex items-center justify-between gap-2 sm:gap-4 xl:gap-8 shrink-0">
+      <header className="h-11 sm:h-12 lg:h-14 px-2 sm:px-4 xl:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex items-center justify-between gap-1.5 sm:gap-3 xl:gap-6 shrink-0">
         {/* Zone 1: Left Drawer Toggle (< lg) + Single-line Brand Wordmark */}
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
           {workspaceTab !== 'specs' && (
             <button
               type="button"
               aria-label="Open artwork and print size panel"
               data-tooltip="Open artwork files, shirt variation, and print size controls"
               onClick={() => setMobileDrawer((d) => (d === 'left' ? null : 'left'))}
-              className={`lg:hidden h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${mobileDrawer === 'left'
+              className={`lg:hidden h-8 sm:h-9 px-2 md:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${mobileDrawer === 'left'
                   ? 'bg-[#2563EB] border-[#2563EB] text-white'
                   : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
             >
               <PanelLeft className="w-4 h-4" />
-              <span className="hidden sm:inline">Artwork</span>
+              <span className="hidden md:inline">Artwork</span>
             </button>
           )}
 
@@ -1776,15 +1776,15 @@ export default function App() {
             onClick={() => setWorkspaceTab('studio')}
             data-tooltip="Return to the main DTF Studio canvas"
             aria-label="EZ DTF Studio"
-            className="inline-flex items-center gap-2 sm:gap-2.5 shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] rounded-md"
+            className="inline-flex items-center gap-1.5 sm:gap-2 shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] rounded-md"
           >
             <img
               src="/logo.png"
               alt=""
               aria-hidden="true"
-              className="h-7 sm:h-8 lg:h-9 w-auto block rounded-[4px] object-contain"
+              className="h-6 sm:h-7 lg:h-8 w-auto block rounded-[4px] object-contain"
             />
-            <span className="font-display text-sm sm:text-[15px] lg:text-base font-bold tracking-tight whitespace-nowrap leading-none">
+            <span className="font-display text-xs sm:text-sm xl:text-[15px] font-bold tracking-tight whitespace-nowrap leading-none">
               <span className="text-[var(--brand-red)]">E</span>
               <span className="text-[var(--brand-blue)]">Z</span>
               <span className="text-[var(--text-primary)]"> DTF Studio</span>
@@ -1793,7 +1793,7 @@ export default function App() {
         </div>
 
         {/* Zone 2: Desktop Single-Line Navigation Links (lg+) */}
-        <nav className="hidden lg:flex items-center gap-5 xl:gap-7 text-xs font-medium">
+        <nav className="hidden lg:flex items-center gap-3.5 xl:gap-6 text-xs font-medium">
           {workspaceTabs.map((tab) => {
             const active = workspaceTab === tab.id;
             return (
@@ -1814,20 +1814,20 @@ export default function App() {
         </nav>
 
         {/* Zone 3: Inspector Drawer Toggle (< xl) + Primary Export Action + Settings Cogwheel */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           {workspaceTab !== 'specs' && (
             <button
               type="button"
               aria-label="Open halftone, layers, and export inspector"
               data-tooltip="Open halftone settings, layer stack, and 300 DPI export dock"
               onClick={() => setMobileDrawer((d) => (d === 'right' ? null : 'right'))}
-              className={`xl:hidden h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${mobileDrawer === 'right'
+              className={`xl:hidden h-8 sm:h-9 px-2 md:px-2.5 lg:px-2 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${mobileDrawer === 'right'
                   ? 'bg-[#2563EB] border-[#2563EB] text-white'
                   : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
             >
               <SlidersHorizontal className="w-4 h-4" />
-              <span className="hidden sm:inline">Inspector</span>
+              <span className="hidden md:inline lg:hidden">Inspector</span>
             </button>
           )}
 
@@ -1842,13 +1842,13 @@ export default function App() {
                 : 'Compare before and after artwork with an interactive slider in Studio'
             }
             onClick={handleToggleBeforeAfterCompare}
-            className={`h-8 sm:h-9 px-2 sm:px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${beforeAfterCompare && workspaceTab === 'studio'
+            className={`h-8 sm:h-9 px-2 xl:px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${beforeAfterCompare && workspaceTab === 'studio'
                 ? 'bg-[#2563EB] border-[#2563EB] text-white'
                 : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
           >
             <SplitSquareHorizontal className="w-4 h-4 shrink-0" />
-            <span className="hidden md:inline">Before / After</span>
+            <span className="hidden xl:inline">Before / After</span>
           </button>
 
           <button
@@ -1861,7 +1861,7 @@ export default function App() {
                 : 'Maximize workspace to fullscreen (like F11)'
             }
             onClick={handleToggleFullscreen}
-            className={`h-8 w-8 sm:h-9 sm:w-9 rounded-lg border inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer ${isFullscreen
+            className={`hidden sm:inline-flex h-8 w-8 sm:h-9 sm:w-9 rounded-lg border items-center justify-center transition-colors shrink-0 cursor-pointer ${isFullscreen
                 ? 'bg-[#2563EB] border-[#2563EB] text-white'
                 : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
@@ -1873,12 +1873,15 @@ export default function App() {
             type="button"
             disabled={Boolean(exportingLabel) || designs.length === 0}
             onClick={handleExportAllBundle}
+            aria-label="Export all designs at 300 DPI"
             data-tooltip="Download a ZIP with 300 DPI PNGs and PSDs for every design"
-            className="h-8 sm:h-9 px-2.5 sm:px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-8 sm:h-9 px-2 min-[430px]:px-2.5 xl:px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FileArchive className="w-3.5 h-3.5 shrink-0" />
-            <span className="sm:hidden">{exportingLabel ? 'Exporting...' : 'Export'}</span>
-            <span className="hidden sm:inline">
+            <span className="hidden min-[430px]:inline xl:hidden">
+              {exportingLabel ? 'Exporting...' : 'Export'}
+            </span>
+            <span className="hidden xl:inline">
               {exportingLabel ? 'Exporting 300 DPI...' : 'Export All 300 DPI'}
             </span>
           </button>

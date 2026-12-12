@@ -34,14 +34,14 @@ export const ResumeSessionModal: React.FC<ResumeSessionModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
       aria-describedby={descId}
     >
-      <div className="w-full max-w-md rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-primary)] shadow-2xl overflow-hidden">
-        <div className="p-5 sm:p-6 space-y-4">
+      <div className="w-full max-w-md max-h-[calc(100dvh-24px)] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-primary)] shadow-2xl">
+        <div className="p-4 sm:p-6 space-y-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-lg bg-[#2563EB]/15 border border-[#3B82F6]/30 text-[#3B82F6] flex items-center justify-center shrink-0">
               <History className="w-5 h-5" />
@@ -57,7 +57,7 @@ export const ResumeSessionModal: React.FC<ResumeSessionModalProps> = ({
           </div>
 
           <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3.5 space-y-2">
-            <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
               <span className="font-medium text-[var(--text-primary)]">
                 {count} saved {count === 1 ? 'design' : 'designs'}
               </span>

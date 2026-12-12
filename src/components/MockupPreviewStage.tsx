@@ -119,10 +119,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     black: 1,
   });
   const [viewportSizeByVar, setViewportSizeByVar] = useState<
-    Record<GarmentVariation, { w: number; h: number }>
+    Record<GarmentVariation, { availW: number; availH: number }>
   >({
-    white: { w: 0, h: 0 },
-    black: { w: 0, h: 0 },
+    white: { availW: 0, availH: 0 },
+    black: { availW: 0, availH: 0 },
   });
   const pendingScrollCenterRef = useRef<
     Record<GarmentVariation, { rx: number; ry: number } | null>
@@ -199,7 +199,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     []
   );
 
-  // Measure each garment viewport so zoomed canvas dimensions remain exact & centered
+  // Measure each garment viewport (minus exact CSS padding) so 100% Fit never overflows
   useEffect(() => {
     const entries: Array<[GarmentVariation, HTMLDivElement | null]> = [
       ['white', whiteScrollRef.current],
@@ -211,10 +211,13 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
         let changed = false;
         for (const [v, el] of entries) {
           if (!el) continue;
-          const w = el.clientWidth;
-          const h = el.clientHeight;
-          if (prev[v].w !== w || prev[v].h !== h) {
-            next[v] = { w, h };
+          const cs = window.getComputedStyle(el);
+          const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+          const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+          const availW = Math.max(120, el.clientWidth - padX);
+          const availH = Math.max(120, el.clientHeight - padY);
+          if (prev[v].availW !== availW || prev[v].availH !== availH) {
+            next[v] = { availW, availH };
             changed = true;
           }
         }
@@ -612,16 +615,13 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     const cardZoom = zoomByVariation[v];
     const vp = viewportSizeByVar[v];
     let zoomedStyle: React.CSSProperties | undefined;
-    if (activeTemplate && vp.w > 0 && vp.h > 0) {
-      const pad = vp.w >= 640 ? 32 : 24;
-      const availW = Math.max(120, vp.w - pad);
-      const availH = Math.max(120, vp.h - pad);
+    if (activeTemplate && vp.availW > 0 && vp.availH > 0) {
       const ar = activeTemplate.width / Math.max(1, activeTemplate.height);
-      const fitH = Math.min(availH, availW / ar);
+      const fitH = Math.min(vp.availH, vp.availW / ar);
       const fitW = fitH * ar;
       zoomedStyle = {
-        width: `${Math.round(fitW * cardZoom)}px`,
-        height: `${Math.round(fitH * cardZoom)}px`,
+        width: `${Math.floor(fitW * cardZoom)}px`,
+        height: `${Math.floor(fitH * cardZoom)}px`,
       };
     }
 
@@ -688,8 +688,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
         <div
           className={`relative overflow-hidden bg-[var(--bg-canvas-well)] ${
             viewMode === 'both'
-              ? 'h-[360px] sm:h-[480px] lg:h-[540px] xl:h-[600px]'
-              : 'h-[420px] sm:h-[560px] lg:h-[660px] xl:h-[720px]'
+              ? 'h-[min(360px,54dvh)] sm:h-[min(460px,60dvh)] lg:h-[min(540px,64dvh)] xl:h-[min(600px,68dvh)]'
+              : 'h-[min(400px,58dvh)] sm:h-[min(540px,64dvh)] lg:h-[min(640px,68dvh)] xl:h-[min(700px,72dvh)]'
           }`}
         >
           <MockupZoomControls
@@ -706,7 +706,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
             onClick={() => setMaximizedVariation(v)}
             data-tooltip={`Open ${isWhite ? 'Light' : 'Dark'} ${activeApparel.label} in full modal view to resize and edit`}
             aria-label={`Maximize ${isWhite ? 'Light' : 'Dark'} ${activeApparel.label} preview`}
-            className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-10 px-2.5 py-1.5 rounded-md bg-[var(--bg-panel)]/90 hover:bg-[var(--bg-btn-hover)] backdrop-blur-xs border border-[var(--border-strong)] hover:border-[#3B82F6] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+            className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-10 px-2 sm:px-2.5 py-1.5 rounded-md bg-[var(--bg-panel)]/90 hover:bg-[var(--bg-btn-hover)] backdrop-blur-xs border border-[var(--border-strong)] hover:border-[#3B82F6] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
           >
             <Maximize2 className="w-3.5 h-3.5 text-[#3B82F6]" />
             <span>Maximize</span>
@@ -714,7 +714,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
 
           <div
             ref={scrollRef}
-            className="w-full h-full overflow-auto flex p-3 sm:p-4"
+            className="w-full h-full overflow-auto flex pt-12 pb-3 px-3 sm:pt-14 sm:pb-4 sm:px-4"
           >
             <div
               onPointerDown={handlePointerDown}
