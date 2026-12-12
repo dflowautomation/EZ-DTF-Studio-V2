@@ -1,3 +1,5 @@
+<p><img src="public/logo.png" alt="EZ DTF Studio" width="180" /></p>
+
 # EZ DTF Studio
 
 Direct-to-Film (DTF) garment transfer preparation and proofing studio. Separate artwork into transparent ink layers, apply soft-hand dark-area halftone ventilation, clean and edit graphics with local or AI prep tools (OpenRouter or Gemini), preview transfers on realistic apparel mockups, and export exact 300 DPI production files.
@@ -20,6 +22,11 @@ Direct-to-Film (DTF) garment transfer preparation and proofing studio. Separate 
   - 8 apparel templates: **T-Shirt**, **Hoodie**, **Long Sleeve**, **Sleeveless**, **Basketball Jersey**, **Polo**, **Beanie**, and **Cap**, across multiple placement zones (`full-front`, `left-chest`, `full-back`, sleeves, side panels, headwear).
   - 10 light and 10 dark calibrated cotton fabric swatches.
   - **Standard** and **Oversized** `XS–3XL` garment sizing synced to physical print widths (`in` / `cm`), plus interactive **Maximize** modal with drag/resize/rotate handles, **Fabric Fold Lighting**, **4.5× Fabric Loupe**, and single or dual proof PNG exports.
+
+- **Workspace Startup & Session Persistence**
+  - Always launches into an empty **Studio** without auto-loading sample files.
+  - Auto-saves uploaded artwork blobs, halftone/layer settings, print dimensions, garment specs, and workspace state in browser **IndexedDB** (`ez-dtf-studio-db`).
+  - Prompts on the next live session (**Resume previous work?**) with saved design count, artwork names, and timestamp so you can choose **Open Previous Work** or **Start with Empty Studio**.
 
 - **300 DPI Production Exports**
   - Transparent PNGs with embedded PNG `pHYs` physical density metadata (`11811 px/m` at 300 DPI).
@@ -64,6 +71,8 @@ Direct-to-Film (DTF) garment transfer preparation and proofing studio. Separate 
    ```bash
    npm run dev
    ```
+
+   Serves at `http://127.0.0.1:3000`. The app starts with an empty Studio and prompts before restoring any previously saved session.
 
 4. **Build and run in production**
 
@@ -124,17 +133,21 @@ Unknown `/api/*` paths return JSON `404` (`{ "error": "API endpoint not found." 
 
 ```text
 ├── server.ts                  # Express server, security middleware, OpenRouter/Gemini AI endpoints, SPA serving
-├── index.html                 # App entry HTML & font links
+├── index.html                 # App entry HTML, favicon links, Open Graph metadata & font links
 ├── package.json               # Scripts, Node engine requirement, and dependencies
 ├── tsconfig.json              # Strict TypeScript configuration
 ├── vite.config.ts             # Vite + React + Tailwind v4 configuration
-├── public/assets/aistudio/    # Built-in sample artwork images
+├── public/
+│   ├── logo.png               # Cropped EZ DTF Studio brand logo (header, Settings, Open Graph)
+│   ├── favicon.png            # 512×512 square transparent browser & Apple touch icon
+│   └── assets/aistudio/       # Legacy sample artwork images (not auto-loaded on startup)
 └── src/
     ├── main.tsx               # React root wrapped in ErrorBoundary
-    ├── App.tsx                # Studio state, history/blob lifecycle, lazy views & export orchestration
+    ├── App.tsx                # Empty studio startup, IndexedDB auto-save/resume, history/blob lifecycle & export orchestration
     ├── index.css              # Theme CSS variables, @layer utilities, slider styles
     ├── dtf/
     │   ├── types.ts           # Core DTF types, sizing charts, unit helpers, built-in designs
+    │   ├── sessionStorage.ts  # IndexedDB session persistence & blob URL rehydration
     │   ├── dtfEngine.ts       # Layer separation, distance-field protection, halftone screening
     │   ├── prepEngine.ts      # Local pixel prep tools, selection masks, stray islands, 17 visual effects
     │   ├── prepStateTypes.ts  # Interactive prep tool state & background presets
@@ -144,6 +157,7 @@ Unknown `/api/*` paths return JSON `404` (`{ "error": "API endpoint not found." 
     ├── assets/images/         # High-resolution apparel blank photographs bundled via import.meta.glob
     └── components/
         ├── ErrorBoundary.tsx          # Crash recovery boundary
+        ├── ResumeSessionModal.tsx     # Startup prompt to open previous work or start with an empty studio
         ├── LeftSidebar.tsx            # Design list, prep launcher, shirt variation, print size controls
         ├── RightInspector.tsx         # Halftone controls, layer stack, solo/opacity, export dock
         ├── CanvasStage.tsx            # Interactive Studio proof bed, Compare, and Macro Loupe views
@@ -151,7 +165,7 @@ Unknown `/api/*` paths return JSON `404` (`{ "error": "API endpoint not found." 
         ├── MockupPreviewStage.tsx     # Dual garment mockup studio & fabric swatch selector
         ├── MockupMaximizeModal.tsx    # Full-screen transform/resize/rotate mockup editor
         ├── PrintSpecsView.tsx         # Production print specification table & batch exports
-        ├── SettingsMenu.tsx           # Light/Dark theme & Inch/Centimeter settings popover
+        ├── SettingsMenu.tsx           # Brand logo header, Light/Dark theme, Inch/Centimeter & AI key settings popover
         └── ButtonHoverTooltip.tsx     # Delayed accessible hover/focus button descriptions
 ```
 
