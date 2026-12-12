@@ -106,7 +106,7 @@ A single Vite multi-entry build shares chunks into one `dist/assets/` folder and
         "currentPeriodEnd": "2027-01-12T00:00:00.000Z",
         "gracePeriodEndsAt": null,
         "cancelAtPeriodEnd": false,
-        "aiCredits": { "includedRemaining": 150, "topupRemaining": 0, "monthlyAllowance": 150 },
+        "aiCredits": { "includedRemaining": 120, "topupRemaining": 0, "monthlyAllowance": 120 },
         "byokAllowed": true,
         "seatsUsed": 1,
         "maxConcurrentSessions": 3
@@ -362,12 +362,20 @@ CREATE TABLE audit_logs (
    - *Post-checkout:* Record payment card fingerprint on settlement to flag repeat-card trial abuse (`trial_abuse_flagged` audit log + clamp trial AI credits to `0`).
 
 ### Monetizing the 4 AI Endpoints vs. Local Tools & BYOK
-| Tier (Indicative) | Global (`USD`) / PH (`PHP` Localized) | Local DTF + 300 DPI Exports | Monthly Managed AI Credits | BYOK (`byokSettings.ts`) | Concurrent Devices |
-| --- | --- | --- | --- | --- | --- |
-| **Starter** | \$19/mo (or localized PHP tier) | Unlimited (online-verified) | 40 credits/mo | Locked (upgrade CTA) | 2 |
-| **Pro** | \$39/mo | Unlimited | 150 credits/mo | Unlocked (browser-direct) | 3 |
-| **Shop** | \$79/mo | Unlimited | 400 credits/mo | Unlocked (browser-direct) | 5 |
-| **Top-Up Packs** | \$12 (100) / \$29 (300) | — | Non-expiring while subscribed | — | — |
+Calibrated at **₱64.5 / \$1** (`~\$0.05` / `₱3.225` average upstream OpenRouter/Gemini cost per credit; Paddle `5% + \$0.50`; PayMongo GCash/Maya `2.5%`):
+
+| Tier | Global (`USD`) | Philippines (`PHP`) | Local DTF + 300 DPI Exports | Monthly Managed AI Credits | BYOK (`byokSettings.ts`) | Concurrent Devices |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Starter** *(Core Studio)* | **\$6.99/mo** *(or \$69/yr)* | **₱399/mo** *(or ₱3,990/yr; floor: ₱349)* | Unlimited (online-verified) | **20 credits/mo** | Locked (upgrade CTA) | 2 |
+| **Pro** *(Creator / Active Shop)* | **\$14.99/mo** *(or \$149/yr)* | **₱899/mo** *(or ₱8,990/yr)* | Unlimited (online-verified) | **120 credits/mo** | Unlocked (browser-direct) | 3 |
+| **Shop** *(Multi-Station Shop)* | **\$29.99/mo** *(or \$299/yr)* | **₱1,799/mo** *(or ₱17,990/yr)* | Unlimited (online-verified) | **300 credits/mo** | Unlocked (browser-direct) | 5 *(priority AI queue)* |
+| **Top-Up Packs** | **\$5.99** (60) / **\$14.99** (180) | **₱349** (60) / **₱899** (180) | — | Non-expiring while subscribed | — | — |
+
+- **FX & Margin Safeguards (USD AI COGS vs. PHP Revenue):**
+  - **FX baseline (`₱64.5/\$1`, `₱3.225/credit`):** **Starter** can stay generously localized at `₱399/mo` (~81.3% worst-case GCash margin, ~89.4% typical) because local browser DTF/mockup/300 DPI processing has `~₱0` marginal server cost. **Pro (`₱899/mo`)**, **Shop (`₱1,799/mo`)**, and **Top-Up Packs (`₱349` / `₱899`)** stay within ~7–10% of FX parity so heavy AI burn stays protected even if USD/PHP climbs to `₱68–₱70`.
+  - **Dynamic config-driven PHP pricing:** Store PHP amounts in gateway plans and server config (never hardcoded in frontend UI) and review PHP tiers whenever USD/PHP moves by more than **±5–8%**.
+  - **Annual plans & BYOK gating:** Offer annual billing (~2 months free: `\$69` / `\$149` / `\$299`, `₱3,990` / `₱8,990` / `₱17,990`) to cut Paddle's `\$0.50` fixed transaction fee from 12×/yr (`\$6.00`) to 1×/yr (`\$0.50`), and keep BYOK locked to **Pro / Shop** so heavy AI users upgrade rather than staying on Starter forever.
+  - **Trial guidance at \$6.99 entry price:** Prefer an interactive public demo or a paid `\$1–\$2` 7-day starter pass instead of a free trial with free AI credits, avoiding trial abuse and upstream API burn.
 
 - **Credit Costs:** `/api/ai/remove-bg` = **1**; `/api/ai/upscale` (`transparent` = **1**, 4K modes = **2**); `/api/ai/edit` (`1K` = **1**, `2K` = **2**, `4K` = **3**); `/api/ai/vector` (`basic` = **1**, `premium` = **2**). Local tools/exports = **0 credits**.
 - **Atomic Reserve → Settle / Refund + Reaper:** Lock `ai_credit_wallets` (`SELECT ... FOR UPDATE`), deduct `included_remaining` then `topup_remaining` (inserting one `debit_reserve` row per touched bucket), settle on valid image/SVG output, or refund immediately on error/safety-block/abort. Run a background reaper every 2 minutes to auto-refund `status = 'reserved'` rows older than 10 minutes (safely exceeding `server.requestTimeout = 360_000`) if Node restarts mid-request.
@@ -395,8 +403,8 @@ CREATE TABLE audit_logs (
 - **Canonical `.env.example` Additions:**
   - Core: `APP_ORIGIN`, `SESSION_SECRET`, `TRUST_PROXY_HOPS="1"`, `DEV_AUTH_BYPASS="false"`
   - Auth & DB: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, `REDIS_URL`
-  - Global Billing (Paddle): `PADDLE_API_KEY`, `PADDLE_WEBHOOK_SECRET`, `PADDLE_ENV`, `PADDLE_PRICE_STARTER_USD`, `PADDLE_PRICE_PRO_USD`, `PADDLE_PRICE_SHOP_USD`, `PADDLE_PRICE_TOPUP_100`, `PADDLE_PRICE_TOPUP_300`
-  - PH Billing (PayMongo / HitPay): `PAYMONGO_SECRET_KEY`, `PAYMONGO_WEBHOOK_SECRET`, `PAYMONGO_PLAN_STARTER_PHP`, `PAYMONGO_PLAN_PRO_PHP`, `PAYMONGO_PLAN_SHOP_PHP` *(or equivalent HitPay/Xendit keys)*
+  - Global Billing (Paddle): `PADDLE_API_KEY`, `PADDLE_WEBHOOK_SECRET`, `PADDLE_ENV`, `PADDLE_PRICE_STARTER_USD`, `PADDLE_PRICE_PRO_USD`, `PADDLE_PRICE_SHOP_USD`, `PADDLE_PRICE_STARTER_ANNUAL_USD`, `PADDLE_PRICE_PRO_ANNUAL_USD`, `PADDLE_PRICE_SHOP_ANNUAL_USD`, `PADDLE_PRICE_TOPUP_60`, `PADDLE_PRICE_TOPUP_180`
+  - PH Billing (PayMongo / HitPay): `PAYMONGO_SECRET_KEY`, `PAYMONGO_WEBHOOK_SECRET`, `PAYMONGO_PLAN_STARTER_PHP`, `PAYMONGO_PLAN_PRO_PHP`, `PAYMONGO_PLAN_SHOP_PHP`, `PAYMONGO_PLAN_STARTER_ANNUAL_PHP`, `PAYMONGO_PLAN_PRO_ANNUAL_PHP`, `PAYMONGO_PLAN_SHOP_ANNUAL_PHP`, `PAYMONGO_PRICE_TOPUP_60_PHP`, `PAYMONGO_PRICE_TOPUP_180_PHP` *(or equivalent HitPay/Xendit keys)*
 
 ---
 
