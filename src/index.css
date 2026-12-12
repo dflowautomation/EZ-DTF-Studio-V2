@@ -35,6 +35,9 @@
     --scroll-thumb-hover: #3d4557;
     --toggle-off: #2b313e;
 
+    --brand-red: #f03a3c;
+    --brand-blue: #5894d8;
+
     color-scheme: dark;
   }
 
@@ -66,6 +69,9 @@
     --scroll-thumb: #cbd5e1;
     --scroll-thumb-hover: #94a3b8;
     --toggle-off: #cbd5e1;
+
+    --brand-red: #ec282a;
+    --brand-blue: #4079bc;
 
     color-scheme: light;
   }

@@ -1776,13 +1776,19 @@ export default function App() {
             onClick={() => setWorkspaceTab('studio')}
             data-tooltip="Return to the main DTF Studio canvas"
             aria-label="EZ DTF Studio"
-            className="inline-flex items-center shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] rounded-md"
+            className="inline-flex items-center gap-2 sm:gap-2.5 shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] rounded-md"
           >
             <img
               src="/logo.png"
-              alt="EZ DTF Studio"
+              alt=""
+              aria-hidden="true"
               className="h-7 sm:h-8 lg:h-9 w-auto block rounded-[4px] object-contain"
             />
+            <span className="font-display text-sm sm:text-[15px] lg:text-base font-bold tracking-tight whitespace-nowrap leading-none">
+              <span className="text-[var(--brand-red)]">E</span>
+              <span className="text-[var(--brand-blue)]">Z</span>
+              <span className="text-[var(--text-primary)]"> DTF Studio</span>
+            </span>
           </button>
         </div>
 

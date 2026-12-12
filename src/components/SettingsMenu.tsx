@@ -188,11 +188,19 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
             <span className="text-xs font-semibold text-[var(--text-primary)] tracking-wide">
               Settings
             </span>
-            <img
-              src="/logo.png"
-              alt="EZ DTF Studio"
-              className="h-5 w-auto block rounded-[3px] object-contain"
-            />
+            <span className="inline-flex items-center gap-1.5">
+              <img
+                src="/logo.png"
+                alt=""
+                aria-hidden="true"
+                className="h-5 w-auto block rounded-[3px] object-contain"
+              />
+              <span className="font-display text-xs font-bold tracking-tight whitespace-nowrap leading-none">
+                <span className="text-[var(--brand-red)]">E</span>
+                <span className="text-[var(--brand-blue)]">Z</span>
+                <span className="text-[var(--text-primary)]"> DTF Studio</span>
+              </span>
+            </span>
           </div>
 
           <div className="p-4 space-y-4">
