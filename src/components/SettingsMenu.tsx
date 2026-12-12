@@ -188,9 +188,11 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
             <span className="text-xs font-semibold text-[var(--text-primary)] tracking-wide">
               Settings
             </span>
-            <span className="text-[11px] font-mono-tabular text-[var(--text-muted)]">
-              EZ DTF Studio
-            </span>
+            <img
+              src="/logo.png"
+              alt="EZ DTF Studio"
+              className="h-5 w-auto block rounded-[3px] object-contain"
+            />
           </div>
 
           <div className="p-4 space-y-4">

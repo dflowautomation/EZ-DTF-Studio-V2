@@ -12,6 +12,7 @@ import { MockupPreviewStage } from './components/MockupPreviewStage';
 import { PrepToolPopover } from './components/PrepToolPopover';
 import type { DesignSpecSummary } from './components/PrintSpecsView';
 import { RightInspector } from './components/RightInspector';
+import { ResumeSessionModal } from './components/ResumeSessionModal';
 import { SettingsMenu } from './components/SettingsMenu';
 import {
   BYOK_KEYS_STORAGE_KEY,
@@ -40,7 +41,13 @@ import {
 } from './dtf/prepStateTypes';
 import { APPAREL_CATALOG, type ApparelType } from './dtf/apparelCatalog';
 import {
-  BUILTIN_DESIGNS,
+  clearStudioSession,
+  loadStudioSession,
+  rehydratePersistedDesigns,
+  saveStudioSession,
+  type PersistedStudioSession,
+} from './dtf/sessionStorage';
+import {
   getDefaultHalftoneSettings,
   getGarmentSizeSpec,
   type AppTheme,
@@ -79,21 +86,15 @@ interface DesignSnapshot {
 const PREVIEW_WORKING_WIDTH = 1120;
 
 export default function App() {
-  const [designs, setDesigns] = useState<DesignAsset[]>(BUILTIN_DESIGNS);
-  const [activeDesignId, setActiveDesignId] = useState<string>(BUILTIN_DESIGNS[0].id);
+  const [designs, setDesigns] = useState<DesignAsset[]>([]);
+  const [activeDesignId, setActiveDesignId] = useState<string>('');
   const [variation, setVariation] = useState<GarmentVariation>('white');
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('mockup');
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('studio');
   const [surfaceMode, setSurfaceMode] = useState<SurfacePreviewMode>('garment');
   const [apparelId, setApparelId] = useState<ApparelType>('tshirt');
   const [garmentSpecByDesign, setGarmentSpecByDesign] = useState<
     Record<string, { fit: GarmentFit; size: GarmentSize }>
-  >(() => {
-    const initial: Record<string, { fit: GarmentFit; size: GarmentSize }> = {};
-    for (const d of BUILTIN_DESIGNS) {
-      initial[d.id] = { fit: 'standard', size: 'L' };
-    }
-    return initial;
-  });
+  >({});
   const [theme, setTheme] = useState<AppTheme>(() => {
     try {
       const saved = window.localStorage.getItem('ezdtf_theme');
@@ -128,27 +129,11 @@ export default function App() {
     }
   }, [unit]);
 
-  const [settingsByDesign, setSettingsByDesign] = useState<Record<string, HalftoneSettings>>(() => {
-    const initial: Record<string, HalftoneSettings> = {};
-    for (const d of BUILTIN_DESIGNS) {
-      initial[d.id] = getDefaultHalftoneSettings(d.kind);
-    }
-    return initial;
-  });
+  const [settingsByDesign, setSettingsByDesign] = useState<Record<string, HalftoneSettings>>({});
 
-  const [widthByDesign, setWidthByDesign] = useState<Record<string, number>>(() => {
-    const defaultSizeWidth = getGarmentSizeSpec('standard', 'L').printWidthInches;
-    const initial: Record<string, number> = {};
-    for (const d of BUILTIN_DESIGNS) {
-      initial[d.id] = defaultSizeWidth;
-    }
-    return initial;
-  });
+  const [widthByDesign, setWidthByDesign] = useState<Record<string, number>>({});
 
-  const [aspectByDesign, setAspectByDesign] = useState<Record<string, number>>({
-    'happy-movers': 1.56,
-    'twin-masks': 1.18,
-  });
+  const [aspectByDesign, setAspectByDesign] = useState<Record<string, number>>({});
 
   const [layerOverridesByKey, setLayerOverridesByKey] = useState<
     Record<string, Record<string, LayerOverride>>
@@ -184,8 +169,11 @@ export default function App() {
   const [historyByDesign, setHistoryByDesign] = useState<
     Record<string, { past: DesignSnapshot[]; future: DesignSnapshot[] }>
   >({});
+  const [pendingSavedSession, setPendingSavedSession] = useState<PersistedStudioSession | null>(null);
+  const [sessionDecisionMade, setSessionDecisionMade] = useState<boolean>(false);
 
   const renderSeqRef = useRef(0);
+  const saveSeqRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
   const ownedBlobUrlsRef = useRef<Set<string>>(new Set());
   const aspectCacheRef = useRef<Map<string, number>>(new Map());
@@ -228,7 +216,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (settingsOpen) return;
+    if (settingsOpen || pendingSavedSession) return;
     if (!mobileDrawer && !prepInteractive.activeTool) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -330,6 +318,106 @@ export default function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 4200);
   }, []);
+
+  // Check on startup if the previous live session saved work in IndexedDB
+  useEffect(() => {
+    let cancelled = false;
+    loadStudioSession().then((saved) => {
+      if (cancelled) return;
+      if (saved) {
+        setPendingSavedSession(saved);
+      } else {
+        setSessionDecisionMade(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleOpenPreviousWork = useCallback(() => {
+    if (!pendingSavedSession) return;
+    const saved = pendingSavedSession;
+    const { designs: hydrated, createdBlobUrls } = rehydratePersistedDesigns(saved.designs);
+    for (const url of createdBlobUrls) {
+      ownedBlobUrlsRef.current.add(url);
+    }
+
+    const validActiveId =
+      hydrated.find((d) => d.id === saved.activeDesignId)?.id ?? hydrated[0]?.id ?? '';
+
+    setDesigns(hydrated);
+    setActiveDesignId(validActiveId);
+    setVariation(saved.variation);
+    setWorkspaceTab(saved.workspaceTab);
+    setSurfaceMode(saved.surfaceMode);
+    setApparelId(saved.apparelId);
+    setCanvasBgPreset(saved.canvasBgPreset);
+    setCanvasBgCustomHex(saved.canvasBgCustomHex);
+    setSettingsByDesign(saved.settingsByDesign);
+    setWidthByDesign(saved.widthByDesign);
+    setAspectByDesign(saved.aspectByDesign);
+    setGarmentSpecByDesign(saved.garmentSpecByDesign);
+    setLayerOverridesByKey(saved.layerOverridesByKey);
+    setSoloLayerId(null);
+    setLastPickedColor(null);
+    setPrepInteractive(createInitialPrepInteractiveState());
+    setPendingSavedSession(null);
+    setSessionDecisionMade(true);
+    showToast(
+      `Restored ${hydrated.length} ${hydrated.length === 1 ? 'design' : 'designs'} from your previous session`
+    );
+  }, [pendingSavedSession, showToast]);
+
+  const handleStartEmptyStudio = useCallback(() => {
+    setPendingSavedSession(null);
+    setSessionDecisionMade(true);
+    void clearStudioSession();
+  }, []);
+
+  // Auto-save current session work to IndexedDB after the user's startup decision
+  useEffect(() => {
+    if (!sessionDecisionMade) return;
+    const seq = ++saveSeqRef.current;
+    const timer = window.setTimeout(() => {
+      if (saveSeqRef.current !== seq) return;
+      if (designs.length === 0) {
+        void clearStudioSession();
+        return;
+      }
+      void saveStudioSession({
+        designs,
+        activeDesignId,
+        variation,
+        workspaceTab,
+        surfaceMode,
+        apparelId,
+        canvasBgPreset,
+        canvasBgCustomHex,
+        settingsByDesign,
+        widthByDesign,
+        aspectByDesign,
+        garmentSpecByDesign,
+        layerOverridesByKey,
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [
+    sessionDecisionMade,
+    designs,
+    activeDesignId,
+    variation,
+    workspaceTab,
+    surfaceMode,
+    apparelId,
+    canvasBgPreset,
+    canvasBgCustomHex,
+    settingsByDesign,
+    widthByDesign,
+    aspectByDesign,
+    garmentSpecByDesign,
+    layerOverridesByKey,
+  ]);
 
   // Preload true cropped aspect ratios only for uncached designs
   useEffect(() => {
@@ -1687,9 +1775,14 @@ export default function App() {
             type="button"
             onClick={() => setWorkspaceTab('studio')}
             data-tooltip="Return to the main DTF Studio canvas"
-            className="font-display text-sm sm:text-[15px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label="EZ DTF Studio"
+            className="inline-flex items-center shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] rounded-md"
           >
-            EZ DTF Studio
+            <img
+              src="/logo.png"
+              alt="EZ DTF Studio"
+              className="h-7 sm:h-8 lg:h-9 w-auto block rounded-[4px] object-contain"
+            />
           </button>
         </div>
 
@@ -1962,6 +2055,15 @@ export default function App() {
         >
           {toastMessage}
         </div>
+      )}
+
+      {/* Startup Resume Prompt */}
+      {pendingSavedSession && (
+        <ResumeSessionModal
+          session={pendingSavedSession}
+          onOpenPreviousWork={handleOpenPreviousWork}
+          onStartEmpty={handleStartEmptyStudio}
+        />
       )}
 
       {/* Global 2-second button hover descriptions */}
