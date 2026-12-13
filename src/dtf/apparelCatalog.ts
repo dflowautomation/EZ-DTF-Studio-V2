@@ -553,6 +553,29 @@ function getTemplateInstanceId(tpl: LoadedApparelTemplate): number {
 const garmentBackdropCache = new Map<string, HTMLCanvasElement>();
 const MAX_GARMENT_CACHE_ENTRIES = 12;
 
+const mockupTransferProxyCache = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+function getMockupTransferProxy(
+  transfer: HTMLCanvasElement,
+  maxDim = 1024
+): HTMLCanvasElement {
+  const maxSrc = Math.max(transfer.width, transfer.height);
+  if (maxSrc <= maxDim) return transfer;
+  const cached = mockupTransferProxyCache.get(transfer);
+  if (cached) return cached;
+  const scale = maxDim / maxSrc;
+  const proxy = document.createElement('canvas');
+  proxy.width = Math.max(1, Math.round(transfer.width * scale));
+  proxy.height = Math.max(1, Math.round(transfer.height * scale));
+  const pctx = proxy.getContext('2d');
+  if (pctx) {
+    pctx.imageSmoothingEnabled = true;
+    pctx.imageSmoothingQuality = 'high';
+    pctx.drawImage(transfer, 0, 0, proxy.width, proxy.height);
+  }
+  mockupTransferProxyCache.set(transfer, proxy);
+  return proxy;
+}
+
 function featherMask(mask: Uint8Array, w: number, h: number): Uint8Array {
   const feathered = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
@@ -1493,6 +1516,7 @@ export function renderApparelMockupCanvas(params: {
     };
 
     // Fast GPU-direct path during active drag/resize/rotate gestures (skips offscreen allocation & CPU readback)
+    const renderTransfer = getMockupTransferProxy(transfer);
     if (fastInteractive) {
       ctx.save();
       ctx.globalAlpha = transferOpacity;
@@ -1505,7 +1529,7 @@ export function renderApparelMockupCanvas(params: {
       if (flipTransferX || flipTransferY) {
         ctx.scale(flipTransferX ? -1 : 1, flipTransferY ? -1 : 1);
       }
-      ctx.drawImage(transfer, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.drawImage(renderTransfer, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
     } else {
       // Prepare scaled (and optionally flipped) transfer canvas
@@ -1519,10 +1543,10 @@ export function renderApparelMockupCanvas(params: {
         tctx.save();
         tctx.translate(flipTransferX ? drawW : 0, flipTransferY ? drawH : 0);
         tctx.scale(flipTransferX ? -1 : 1, flipTransferY ? -1 : 1);
-        tctx.drawImage(transfer, 0, 0, drawW, drawH);
+        tctx.drawImage(renderTransfer, 0, 0, drawW, drawH);
         tctx.restore();
       } else {
-        tctx.drawImage(transfer, 0, 0, drawW, drawH);
+        tctx.drawImage(renderTransfer, 0, 0, drawW, drawH);
       }
 
       // Apply restrained cotton fold lighting modulation when unrotated

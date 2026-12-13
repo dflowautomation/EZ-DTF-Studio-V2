@@ -562,7 +562,8 @@ interface InternalLayerDef {
   swatchHex: string;
   hasHalftone: boolean;
   defaultVisible: boolean;
-  data: Uint8ClampedArray;
+  data: Uint8ClampedArray<ArrayBuffer> | null;
+  byteLength: number;
   inkPixels: number;
 }
 
@@ -582,7 +583,8 @@ function makeLayerDef(
     swatchHex,
     hasHalftone,
     defaultVisible,
-    data: new Uint8ClampedArray(byteLength),
+    data: null,
+    byteLength,
     inkPixels: 0,
   };
 }
@@ -596,10 +598,15 @@ function writePixel(
   a: number
 ): void {
   if (a <= 0) return;
-  layer.data[offset] = r;
-  layer.data[offset + 1] = g;
-  layer.data[offset + 2] = b;
-  layer.data[offset + 3] = a;
+  let data = layer.data;
+  if (!data) {
+    data = new Uint8ClampedArray(layer.byteLength);
+    layer.data = data;
+  }
+  data[offset] = r;
+  data[offset + 1] = g;
+  data[offset + 2] = b;
+  data[offset + 3] = a;
   if (a >= 128) layer.inkPixels++;
 }
 
@@ -859,6 +866,7 @@ function applyManualHalftoneRulesToLayers(params: {
     let a = 0;
     for (let li = 0; li < layersList.length; li++) {
       const ld = layersList[li].data;
+      if (!ld) continue;
       const la = ld[o + 3] / 255;
       if (la <= 0) continue;
       const lr = ld[o];
@@ -1001,16 +1009,18 @@ function applyManualHalftoneRulesToLayers(params: {
     const o = i * 4;
     for (let li = 0; li < layersList.length; li++) {
       const layerDef = layersList[li];
-      const prevA = layerDef.data[o + 3];
+      const layerData = layerDef.data;
+      if (!layerData) continue;
+      const prevA = layerData[o + 3];
       if (prevA === 0) continue;
 
       if (!keepDot) {
         if (prevA >= 128) layerDef.inkPixels = Math.max(0, layerDef.inkPixels - 1);
-        layerDef.data[o + 3] = 0;
+        layerData[o + 3] = 0;
         layerDef.hasHalftone = true;
       } else if (settings.hardAlphaDTF || prevA < 245) {
         if (prevA < 128) layerDef.inkPixels++;
-        layerDef.data[o + 3] = 255;
+        layerData[o + 3] = 255;
       }
     }
   }
@@ -2149,11 +2159,15 @@ export async function renderDtfTransfer(params: {
 
   // Convert each internal layer to its own transparent HTMLCanvasElement
   const renderedLayers: RenderedLayer[] = layersList.map((layerDef) => {
-    const lc = createCanvas(w, h);
-    const lctx = lc.getContext('2d')!;
-    const imgData = lctx.createImageData(w, h);
-    imgData.data.set(layerDef.data);
-    lctx.putImageData(imgData, 0, 0);
+    const lc = layerDef.data
+      ? createCanvas(w, h)
+      : retainSourceResolution
+        ? createCanvas(1, 1)
+        : createCanvas(w, h);
+    if (layerDef.data) {
+      const lctx = lc.getContext('2d')!;
+      lctx.putImageData(new ImageData(layerDef.data, w, h), 0, 0);
+    }
 
     const override = layerOverrides[layerDef.id];
     const visible = override !== undefined ? override.visible : layerDef.defaultVisible;
@@ -2176,11 +2190,15 @@ export async function renderDtfTransfer(params: {
 
   // Composite all visible layers preserving true alpha transparency
   const compositeCanvas = createCanvas(w, h);
-  const compCtx = compositeCanvas.getContext('2d', { willReadFrequently: true })!;
+  const compCtx = compositeCanvas.getContext('2d', { willReadFrequently: !skipUnderbase })!;
   compCtx.clearRect(0, 0, w, h);
 
-  for (const layer of renderedLayers) {
-    if (!layer.visible || layer.opacity <= 0) continue;
+  const visibleNonEmptyDefs: Array<{ def: InternalLayerDef; opacity: number }> = [];
+  for (let idx = 0; idx < renderedLayers.length; idx++) {
+    const layer = renderedLayers[idx];
+    const def = layersList[idx];
+    if (!layer.visible || layer.opacity <= 0 || !def.data) continue;
+    visibleNonEmptyDefs.push({ def, opacity: layer.opacity });
     compCtx.save();
     compCtx.globalAlpha = layer.opacity / 100;
     compCtx.drawImage(layer.canvas, 0, 0);
@@ -2188,7 +2206,13 @@ export async function renderDtfTransfer(params: {
   }
 
   // Measure real final composite pixels & build the DTF White Underbase Inspection Map
-  const compData = compCtx.getImageData(0, 0, w, h).data;
+  const canReadDirectLayer =
+    skipUnderbase &&
+    visibleNonEmptyDefs.length <= 1 &&
+    (visibleNonEmptyDefs.length === 0 || visibleNonEmptyDefs[0].opacity === 100);
+  const compData = canReadDirectLayer
+    ? visibleNonEmptyDefs[0]?.def.data ?? null
+    : compCtx.getImageData(0, 0, w, h).data;
   const underbaseCanvas = skipUnderbase ? createCanvas(1, 1) : createCanvas(w, h);
   const ubCtx = skipUnderbase ? null : underbaseCanvas.getContext('2d');
   const ubImg = ubCtx ? ubCtx.createImageData(w, h) : null;
@@ -2197,30 +2221,55 @@ export async function renderDtfTransfer(params: {
   let opaqueInkCount = 0;
   let interiorOpaqueInkCount = 0;
   let semiTransparentCount = 0;
+  let sampledPixels = totalPixels;
 
-  for (let i = 0; i < totalPixels; i++) {
-    const o = i * 4;
-    const a = compData[o + 3];
-    if (a >= 128) {
-      opaqueInkCount++;
-      if (!interiorMaskForMetrics || interiorMaskForMetrics[i]) {
-        interiorOpaqueInkCount++;
+  if (compData) {
+    if (skipUnderbase && totalPixels > 2_000_000) {
+      const step = 2;
+      const weight = step * step;
+      sampledPixels = 0;
+      for (let y = 0; y < h; y += step) {
+        const row = y * w;
+        for (let x = 0; x < w; x += step) {
+          const i = row + x;
+          sampledPixels += weight;
+          const a = compData[i * 4 + 3];
+          if (a >= 128) {
+            opaqueInkCount += weight;
+            if (!interiorMaskForMetrics || interiorMaskForMetrics[i]) {
+              interiorOpaqueInkCount += weight;
+            }
+          } else if (a > 12) {
+            semiTransparentCount += weight;
+          }
+        }
       }
-      if (ub) {
-        // Show white underbase deposit in crisp cyan-white highlight so user can inspect ink breathability
-        ub[o] = 224;
-        ub[o + 1] = 242;
-        ub[o + 2] = 254;
-        ub[o + 3] = 255;
-      }
-    } else if (a > 12) {
-      semiTransparentCount++;
-      if (ub) {
-        // Flag any semi-transparent pixels in amber warning tint on the underbase map
-        ub[o] = 245;
-        ub[o + 1] = 158;
-        ub[o + 2] = 11;
-        ub[o + 3] = 210;
+    } else {
+      for (let i = 0; i < totalPixels; i++) {
+        const o = i * 4;
+        const a = compData[o + 3];
+        if (a >= 128) {
+          opaqueInkCount++;
+          if (!interiorMaskForMetrics || interiorMaskForMetrics[i]) {
+            interiorOpaqueInkCount++;
+          }
+          if (ub) {
+            // Show white underbase deposit in crisp cyan-white highlight so user can inspect ink breathability
+            ub[o] = 224;
+            ub[o + 1] = 242;
+            ub[o + 2] = 254;
+            ub[o + 3] = 255;
+          }
+        } else if (a > 12) {
+          semiTransparentCount++;
+          if (ub) {
+            // Flag any semi-transparent pixels in amber warning tint on the underbase map
+            ub[o] = 245;
+            ub[o + 1] = 158;
+            ub[o + 2] = 11;
+            ub[o + 3] = 210;
+          }
+        }
       }
     }
   }
@@ -2228,7 +2277,8 @@ export async function renderDtfTransfer(params: {
     ubCtx.putImageData(ubImg, 0, 0);
   }
 
-  const totalInkPercent = (opaqueInkCount / totalPixels) * 100;
+  const metricDenom = Math.max(1, sampledPixels);
+  const totalInkPercent = (opaqueInkCount / metricDenom) * 100;
   const artworkAreaPercent = (artworkPixelCount / totalPixels) * 100;
   const openFabricPercent =
     artworkPixelCount > 0
@@ -2255,7 +2305,7 @@ export async function renderDtfTransfer(params: {
       openFabricPercent,
       halftonedDarkPercent,
       artworkAreaPercent,
-      hasSemiTransparentPixels: semiTransparentCount > totalPixels * 0.002,
+      hasSemiTransparentPixels: semiTransparentCount > metricDenom * 0.002,
     },
   };
 }

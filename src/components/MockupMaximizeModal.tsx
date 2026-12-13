@@ -223,6 +223,15 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       ? draftWidthInches * (heightInches / widthInches)
       : heightInches;
 
+  const commitDraftWidth = useCallback(() => {
+    if (draftWidthRef.current !== null) {
+      const finalWidth = draftWidthRef.current;
+      draftWidthRef.current = null;
+      setDraftWidthInches(null);
+      onChangeWidthInches(finalWidth);
+    }
+  }, [onChangeWidthInches]);
+
   useEffect(() => {
     if (activeGestureKind !== 'resize') {
       draftWidthRef.current = null;
@@ -1078,7 +1087,14 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                         max={sliderMaxWidthInches}
                         step={0.1}
                         value={effectiveWidthInches}
-                        onChange={(e) => onChangeWidthInches(Number(e.target.value))}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          draftWidthRef.current = v;
+                          setDraftWidthInches(v);
+                        }}
+                        onPointerUp={commitDraftWidth}
+                        onKeyUp={commitDraftWidth}
+                        onBlur={commitDraftWidth}
                         className="flex-1 studio-slider"
                       />
                       <button

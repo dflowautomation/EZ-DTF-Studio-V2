@@ -664,6 +664,8 @@ export default function App() {
     prepInteractive.addHalftoneStrokes,
   ]);
 
+  const needUnderbase = surfaceMode === 'underbase';
+
   // Render active design (both White Shirt & Black Shirt variations) smoothly on change
   useEffect(() => {
     const seq = ++renderSeqRef.current;
@@ -689,7 +691,12 @@ export default function App() {
             ? buildEffectiveOverrides(blackBaseOverrides, layersByKeyRef.current[blackLayerKey], soloLayerId)
             : blackBaseOverrides;
 
-        // Render active variation first for crisp perceived latency, then companion variation
+        const yieldNextFrame = () =>
+          new Promise<void>((resolve) => {
+            window.requestAnimationFrame(() => resolve());
+          });
+
+        // Render active variation first for crisp perceived latency, then yield before companion variation
         if (variation === 'white') {
           const wRes = await renderDtfTransfer({
             design: activeDesign,
@@ -698,6 +705,7 @@ export default function App() {
             widthInches: activeWidthInches,
             dpi: 300,
             retainSourceResolution: true,
+            skipUnderbase: !needUnderbase,
             layerOverrides: whiteEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
             extraNoHalftoneColors: liveNoHalftoneColors,
@@ -712,6 +720,9 @@ export default function App() {
               : prev
           );
 
+          await yieldNextFrame();
+          if (renderSeqRef.current !== seq) return;
+
           const bRes = await renderDtfTransfer({
             design: activeDesign,
             variation: 'black',
@@ -719,6 +730,7 @@ export default function App() {
             widthInches: activeWidthInches,
             dpi: 300,
             retainSourceResolution: true,
+            skipUnderbase: !needUnderbase,
             layerOverrides: blackEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
             extraNoHalftoneColors: liveNoHalftoneColors,
@@ -735,6 +747,7 @@ export default function App() {
             widthInches: activeWidthInches,
             dpi: 300,
             retainSourceResolution: true,
+            skipUnderbase: !needUnderbase,
             layerOverrides: blackEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
             extraNoHalftoneColors: liveNoHalftoneColors,
@@ -749,6 +762,9 @@ export default function App() {
               : prev
           );
 
+          await yieldNextFrame();
+          if (renderSeqRef.current !== seq) return;
+
           const wRes = await renderDtfTransfer({
             design: activeDesign,
             variation: 'white',
@@ -756,6 +772,7 @@ export default function App() {
             widthInches: activeWidthInches,
             dpi: 300,
             retainSourceResolution: true,
+            skipUnderbase: !needUnderbase,
             layerOverrides: whiteEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
             extraNoHalftoneColors: liveNoHalftoneColors,
@@ -780,6 +797,7 @@ export default function App() {
     variation,
     activeSettings,
     activeWidthInches,
+    needUnderbase,
     layerOverridesByKey,
     whiteLayerKey,
     blackLayerKey,
