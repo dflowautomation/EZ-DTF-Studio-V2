@@ -16,6 +16,7 @@ import {
   MockupZoomControls,
   clampMockupZoom,
 } from './MockupZoomControls';
+import { MatrixLoadingOverlay } from './MatrixLoadingOverlay';
 import {
   APPAREL_CATALOG,
   DARK_FABRIC_SWATCHES,
@@ -100,6 +101,7 @@ interface MockupPreviewStageProps {
   garmentSize: GarmentSize;
   onChangeGarmentFit: (fit: GarmentFit) => void;
   onChangeGarmentSize: (size: GarmentSize) => void;
+  isRendering?: boolean;
   onNotify: (msg: string) => void;
 }
 
@@ -119,6 +121,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   garmentSize,
   onChangeGarmentFit,
   onChangeGarmentSize,
+  isRendering = false,
   onNotify,
 }) => {
   const [viewMode, setViewMode] = useState<MockupViewMode>('both');
@@ -1001,12 +1004,6 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                 }
               />
 
-              {loadingTemplates && (
-                <div className="absolute inset-0 bg-[#101319]/80 rounded-lg flex items-center justify-center text-xs text-neutral-300">
-                  Loading {activeApparel.label.toLowerCase()} template...
-                </div>
-              )}
-
               {!loadingTemplates && templateError && !activeTemplate && (
                 <div className="absolute inset-0 bg-[#101319]/90 rounded-lg p-4 flex items-center justify-center text-center text-xs text-red-300">
                   {templateError}
@@ -1140,6 +1137,14 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
               )}
             </div>
           </div>
+          <MatrixLoadingOverlay
+            active={Boolean(isRendering || loadingTemplates)}
+            label={
+              loadingTemplates
+                ? `Loading ${activeApparel.label.toLowerCase()}...`
+                : 'Updating design...'
+            }
+          />
         </div>
 
         {/* Card Footer: Placement Info + Save Mockup */}

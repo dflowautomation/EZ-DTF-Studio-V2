@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronsLeftRight, Download, FileStack, Search } from 'lucide-react';
+import { MatrixLoadingOverlay } from './MatrixLoadingOverlay';
 import { rgbToHex } from '../dtf/prepEngine';
 import {
   CANVAS_BG_SWATCHES,
@@ -960,7 +961,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-auto p-3 sm:p-6">
+        <div className="relative flex-1 min-h-0 overflow-auto p-3 sm:p-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 max-w-[1400px] mx-auto">
             {(
               [
@@ -1050,6 +1051,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               </div>
             ))}
           </div>
+          <MatrixLoadingOverlay active={isRendering} label="Updating variations..." />
         </div>
       </main>
     );
@@ -1481,16 +1483,17 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       </div>
 
       {/* Main Inspection Viewport */}
-      <div
-        ref={studioViewportRef}
-        onPointerDown={handleViewportPointerDown}
-        onPointerMove={handleViewportPointerMove}
-        onPointerUp={endViewportPanDrag}
-        onPointerCancel={endViewportPanDrag}
-        onLostPointerCapture={endViewportPanDrag}
-        className={`flex-1 min-h-0 overflow-auto flex p-3 sm:p-6 relative select-none ${isPanDragging ? 'cursor-grabbing' : 'cursor-grab'
-          }`}
-      >
+      <div className="relative flex-1 min-h-0 flex">
+        <div
+          ref={studioViewportRef}
+          onPointerDown={handleViewportPointerDown}
+          onPointerMove={handleViewportPointerMove}
+          onPointerUp={endViewportPanDrag}
+          onPointerCancel={endViewportPanDrag}
+          onLostPointerCapture={endViewportPanDrag}
+          className={`flex-1 min-h-0 overflow-auto flex p-3 sm:p-6 relative select-none ${isPanDragging ? 'cursor-grabbing' : 'cursor-grab'
+            }`}
+        >
         <div
           className={`relative m-auto rounded-xl border border-[var(--border-strong)] overflow-hidden transition-colors duration-200 flex items-center justify-center ${zoom === 1
             ? 'w-full max-w-[760px] min-h-[260px] sm:min-h-[360px] lg:min-h-[460px] px-3 pt-12 pb-5 sm:px-9 sm:pt-11 sm:pb-9'
@@ -2002,12 +2005,6 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             )}
           </div>
 
-          {isRendering && (
-            <div className="absolute bottom-3 right-3 sm:right-4 text-[11px] font-mono-tabular px-2.5 py-1 rounded bg-black/75 text-neutral-200">
-              Updating screen...
-            </div>
-          )}
-
           {surfaceMode === 'underbase' && (
             <div className="absolute bottom-2.5 left-3 right-3 sm:right-auto sm:left-4 sm:bottom-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-neutral-300 bg-black/70 px-3 py-1.5 rounded-md">
               <span className="inline-flex items-center gap-1.5">
@@ -2022,6 +2019,12 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           )}
         </div>
       </div>
-    </main>
+
+      <MatrixLoadingOverlay
+        active={isRendering}
+        label={displayCanvas ? 'Updating design...' : 'Loading design...'}
+      />
+    </div>
+  </main>
   );
 };

@@ -542,9 +542,9 @@ export default function App() {
       return;
     }
     const initialUrl = activeDesign.initialSourceUrl ?? activeDesign.sourceUrl;
-    loadExactCanvas(initialUrl)
-      .then((c) => {
-        if (!cancelled) setInitialSourceCanvas(c);
+    loadCroppedSource(initialUrl, false)
+      .then((cropped) => {
+        if (!cancelled) setInitialSourceCanvas(cropped.canvas);
       })
       .catch(() => {
         if (!cancelled) setInitialSourceCanvas(null);
@@ -2086,6 +2086,7 @@ export default function App() {
                 garmentSize={garmentSize}
                 onChangeGarmentFit={handleChangeGarmentFit}
                 onChangeGarmentSize={handleChangeGarmentSize}
+                isRendering={isRendering}
                 onNotify={showToast}
               />
             ) : (
