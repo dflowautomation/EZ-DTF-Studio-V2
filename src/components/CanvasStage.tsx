@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronsLeftRight, Download, FileStack, Search } from 'lucide-react';
 import { MatrixLoadingOverlay } from './MatrixLoadingOverlay';
 import { rgbToHex } from '../dtf/prepEngine';
@@ -98,6 +98,217 @@ const CanvasMirror: React.FC<{
     />
   );
 };
+
+interface VisibleContentBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Detects the visible artwork bounding box of a canvas using a fast <=512px
+ * downsampled analysis pass, ignoring outer transparent or uniform corner margins.
+ */
+function detectVisibleContentBounds(canvas: HTMLCanvasElement): VisibleContentBounds {
+  const w = Math.max(1, canvas.width);
+  const h = Math.max(1, canvas.height);
+  if (canvas.width <= 0 || canvas.height <= 0) {
+    return { x: 0, y: 0, w, h };
+  }
+
+  const maxDim = 512;
+  const scale = Math.min(1, maxDim / Math.max(w, h));
+  const aw = Math.max(1, Math.round(w * scale));
+  const ah = Math.max(1, Math.round(h * scale));
+
+  const probe = document.createElement('canvas');
+  probe.width = aw;
+  probe.height = ah;
+  const pctx = probe.getContext('2d', { willReadFrequently: true });
+  if (!pctx) return { x: 0, y: 0, w, h };
+
+  pctx.imageSmoothingEnabled = true;
+  pctx.imageSmoothingQuality = 'low';
+  pctx.drawImage(canvas, 0, 0, aw, ah);
+  const data = pctx.getImageData(0, 0, aw, ah).data;
+
+  const corners = [
+    0,
+    (aw - 1) * 4,
+    (ah - 1) * aw * 4,
+    ((ah - 1) * aw + (aw - 1)) * 4,
+  ];
+  let transparentCorners = 0;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  for (const idx of corners) {
+    if (data[idx + 3] < 24) transparentCorners++;
+    sumR += data[idx];
+    sumG += data[idx + 1];
+    sumB += data[idx + 2];
+  }
+  const hasTransparentBg = transparentCorners >= 2;
+  const bgR = sumR / 4;
+  const bgG = sumG / 4;
+  const bgB = sumB / 4;
+
+  const rowCount = new Uint16Array(ah);
+  const colCount = new Uint16Array(aw);
+  let totalContentPixels = 0;
+
+  for (let y = 0; y < ah; y++) {
+    const rowOff = y * aw;
+    for (let x = 0; x < aw; x++) {
+      const idx = (rowOff + x) * 4;
+      const a = data[idx + 3];
+      if (a < 28) continue;
+      let isContent = true;
+      if (!hasTransparentBg) {
+        const diff = Math.max(
+          Math.abs(data[idx] - bgR),
+          Math.abs(data[idx + 1] - bgG),
+          Math.abs(data[idx + 2] - bgB)
+        );
+        isContent = diff > 22;
+      }
+      if (isContent) {
+        rowCount[y]++;
+        colCount[x]++;
+        totalContentPixels++;
+      }
+    }
+  }
+
+  probe.width = 0;
+  probe.height = 0;
+
+  if (totalContentPixels === 0) {
+    return { x: 0, y: 0, w, h };
+  }
+
+  const minCount = totalContentPixels > 100 ? 2 : 1;
+  let minX = aw;
+  let maxX = -1;
+  let minY = ah;
+  let maxY = -1;
+
+  for (let x = 0; x < aw; x++) {
+    if (colCount[x] >= minCount) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+    }
+  }
+  for (let y = 0; y < ah; y++) {
+    if (rowCount[y] >= minCount) {
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+
+  // Fallback to 1px threshold if speck rejection filtered out thin hairlines
+  if (maxX < minX || maxY < minY) {
+    minX = aw;
+    maxX = -1;
+    minY = ah;
+    maxY = -1;
+    for (let x = 0; x < aw; x++) {
+      if (colCount[x] > 0) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+    }
+    for (let y = 0; y < ah; y++) {
+      if (rowCount[y] > 0) {
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) {
+    return { x: 0, y: 0, w, h };
+  }
+
+  const fx0 = Math.max(0, Math.floor((minX * w) / aw));
+  const fy0 = Math.max(0, Math.floor((minY * h) / ah));
+  const fx1 = Math.min(w, Math.ceil(((maxX + 1) * w) / aw));
+  const fy1 = Math.min(h, Math.ceil(((maxY + 1) * h) / ah));
+
+  return {
+    x: fx0,
+    y: fy0,
+    w: Math.max(1, fx1 - fx0),
+    h: Math.max(1, fy1 - fy0),
+  };
+}
+
+/**
+ * Aligns the Before canvas content bounding box 1:1 with the After canvas
+ * content bounding box so the Before/After divider aligns pixel-for-pixel.
+ */
+function buildAlignedBeforeCanvas(
+  before: HTMLCanvasElement,
+  after: HTMLCanvasElement
+): HTMLCanvasElement {
+  const bBox = detectVisibleContentBounds(before);
+  const aBox = detectVisibleContentBounds(after);
+
+  const MAX_COMPARE_DIM = 2400;
+  const afterMax = Math.max(1, after.width, after.height);
+  const outScale = afterMax > MAX_COMPARE_DIM ? MAX_COMPARE_DIM / afterMax : 1;
+  const outW = Math.max(1, Math.round(after.width * outScale));
+  const outH = Math.max(1, Math.round(after.height * outScale));
+
+  const dstX = (aBox.x / Math.max(1, after.width)) * outW;
+  const dstY = (aBox.y / Math.max(1, after.height)) * outH;
+  const dstW = (aBox.w / Math.max(1, after.width)) * outW;
+  const dstH = (aBox.h / Math.max(1, after.height)) * outH;
+
+  const bAspect = bBox.w / Math.max(1, bBox.h);
+  const aAspect = aBox.w / Math.max(1, aBox.h);
+  const aspectDiff = Math.abs(bAspect - aAspect) / Math.max(bAspect, aAspect, 1e-6);
+
+  let scaleX: number;
+  let scaleY: number;
+  let offsetX: number;
+  let offsetY: number;
+
+  if (aspectDiff <= 0.04) {
+    scaleX = dstW / Math.max(1, bBox.w);
+    scaleY = dstH / Math.max(1, bBox.h);
+    offsetX = dstX - bBox.x * scaleX;
+    offsetY = dstY - bBox.y * scaleY;
+  } else {
+    const s = Math.min(dstW / Math.max(1, bBox.w), dstH / Math.max(1, bBox.h));
+    scaleX = s;
+    scaleY = s;
+    offsetX = dstX + (dstW - bBox.w * s) / 2 - bBox.x * s;
+    offsetY = dstY + (dstH - bBox.h * s) / 2 - bBox.y * s;
+  }
+
+  const out = document.createElement('canvas');
+  out.width = outW;
+  out.height = outH;
+  const ctx = out.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(
+      before,
+      0,
+      0,
+      before.width,
+      before.height,
+      offsetX,
+      offsetY,
+      before.width * scaleX,
+      before.height * scaleY
+    );
+  }
+  return out;
+}
 
 function getSurfaceClass(
   surfaceMode: SurfacePreviewMode,
@@ -391,6 +602,34 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
   const showSplitCompare =
     beforeAfterCompare && Boolean(afterCanvas) && Boolean(beforeCanvas);
+
+  const alignedBeforeCanvas = useMemo(() => {
+    if (!showSplitCompare || !beforeCanvas || !afterCanvas) return null;
+    if (
+      !hasCommittedPrepEdits &&
+      prepInteractive.activeTool !== 'bg-remove' &&
+      beforeCanvas.width === afterCanvas.width &&
+      beforeCanvas.height === afterCanvas.height
+    ) {
+      return beforeCanvas;
+    }
+    return buildAlignedBeforeCanvas(beforeCanvas, afterCanvas);
+  }, [
+    showSplitCompare,
+    beforeCanvas,
+    afterCanvas,
+    hasCommittedPrepEdits,
+    prepInteractive.activeTool,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (alignedBeforeCanvas && alignedBeforeCanvas !== beforeCanvas) {
+        alignedBeforeCanvas.width = 0;
+        alignedBeforeCanvas.height = 0;
+      }
+    };
+  }, [alignedBeforeCanvas, beforeCanvas]);
 
   useEffect(() => {
     if (designKind === 'typographic-graphic') {
@@ -1566,12 +1805,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           >
             {showSplitCompare && afterCanvas && beforeCanvas ? (
               (() => {
-                const afterAspect = afterCanvas.width / Math.max(1, afterCanvas.height);
-                const beforeAspect = beforeCanvas.width / Math.max(1, beforeCanvas.height);
-                const sameAspect = Math.abs(afterAspect - beforeAspect) <= 0.03;
                 const canvasSizeClass =
                   zoom === 1
-                    ? 'block max-w-full max-h-[380px] sm:max-h-[420px] lg:max-h-[calc(100dvh-230px)] w-auto h-auto object-contain'
+                    ? 'block max-w-full max-h-[380px] sm:max-h-[420px] lg:max-h-[calc(100dvh-230px)] w-auto h-auto'
                     : 'block w-full h-auto';
 
                 return (
@@ -1599,10 +1835,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                       style={{ clipPath: `inset(0 ${100 - compareSplitPct}% 0 0)` }}
                     >
                       <CanvasMirror
-                        source={beforeCanvas}
+                        source={alignedBeforeCanvas ?? beforeCanvas}
                         pixelated={zoom >= 2.5 && settings.enabled}
-                        className={`w-full h-full block ${sameAspect ? 'object-fill' : 'object-contain'
-                          }`}
+                        className="w-full h-full block object-fill"
                       />
                     </div>
 
