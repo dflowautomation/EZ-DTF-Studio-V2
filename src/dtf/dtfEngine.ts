@@ -8,6 +8,7 @@ import type {
   HalftoneSettings,
   LayerOverride,
   ManualHalftoneRule,
+  NoHalftoneColorRule,
   RenderedLayer,
 } from './types';
 
@@ -667,6 +668,31 @@ function rasterizeNoHalftoneMask(
   return mask;
 }
 
+function applyNoHalftoneColorsToMask(
+  existingMask: Uint8Array | null,
+  colors: NoHalftoneColorRule[],
+  src: Uint8ClampedArray,
+  w: number,
+  h: number
+): Uint8Array | null {
+  if (colors.length === 0) return existingMask;
+  const totalPixels = w * h;
+  const mask = existingMask ?? new Uint8Array(totalPixels);
+  for (const rule of colors) {
+    const [cr, cg, cb] = rule.rgb;
+    const tol = rule.tolerance;
+    for (let i = 0; i < totalPixels; i++) {
+      if (mask[i] === 1) continue;
+      const o = i * 4;
+      if (src[o + 3] <= 10) continue;
+      if (Math.hypot(src[o] - cr, src[o + 1] - cg, src[o + 2] - cb) <= tol) {
+        mask[i] = 1;
+      }
+    }
+  }
+  return mask;
+}
+
 function rasterizeBrushStrengthMask(
   strokes: EraserStroke[],
   w: number,
@@ -949,6 +975,7 @@ export async function renderDtfTransfer(params: {
   layerOverrides?: Record<string, LayerOverride>;
   skipUnderbase?: boolean;
   extraNoHalftoneStrokes?: EraserStroke[];
+  extraNoHalftoneColors?: NoHalftoneColorRule[];
   extraManualHalftoneRules?: ManualHalftoneRule[];
 }): Promise<DtfRenderResult> {
   const {
@@ -961,6 +988,7 @@ export async function renderDtfTransfer(params: {
     layerOverrides = {},
     skipUnderbase = false,
     extraNoHalftoneStrokes,
+    extraNoHalftoneColors,
     extraManualHalftoneRules,
   } = params;
 
@@ -1027,7 +1055,18 @@ export async function renderDtfTransfer(params: {
     ...(design.noHalftoneStrokes ?? []),
     ...(extraNoHalftoneStrokes ?? []),
   ];
-  const noHalftoneMask = rasterizeNoHalftoneMask(combinedNoHalftone, w, h);
+  const combinedNoHalftoneColors = [
+    ...(design.noHalftoneColors ?? []),
+    ...(extraNoHalftoneColors ?? []),
+  ];
+  const strokeNoHalftoneMask = rasterizeNoHalftoneMask(combinedNoHalftone, w, h);
+  const noHalftoneMask = applyNoHalftoneColorsToMask(
+    strokeNoHalftoneMask,
+    combinedNoHalftoneColors,
+    src,
+    w,
+    h
+  );
 
   const layersList: InternalLayerDef[] = [];
   let artworkPixelCount = 0;

@@ -569,6 +569,105 @@ function paintBrushStroke(
   }
 }
 
+function closeHalftoneHolesInRegion(
+  d: Uint8ClampedArray,
+  w: number,
+  h: number,
+  canUseSourcePixel: (idx: number, no: number) => boolean,
+  canCheckTargetPixel: (idx: number) => boolean
+): void {
+  for (let pass = 0; pass < 2; pass++) {
+    const snap = new Uint8ClampedArray(d);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const idx = row + x;
+        if (!canCheckTargetPixel(idx)) continue;
+        const o = idx * 4;
+        if (snap[o + 3] > 20) continue;
+
+        let rSum = 0;
+        let gSum = 0;
+        let bSum = 0;
+        let opaqueCount = 0;
+        let hasLeft = false;
+        let hasRight = false;
+        let hasTop = false;
+        let hasBottom = false;
+
+        const y0 = Math.max(0, y - 4);
+        const y1 = Math.min(h - 1, y + 4);
+        const x0 = Math.max(0, x - 4);
+        const x1 = Math.min(w - 1, x + 4);
+        for (let ny = y0; ny <= y1; ny++) {
+          const nrow = ny * w;
+          const dy = ny - y;
+          for (let nx = x0; nx <= x1; nx++) {
+            if (nx === x && ny === y) continue;
+            const nIdx = nrow + nx;
+            const no = nIdx * 4;
+            if (snap[no + 3] < 128) continue;
+            if (!canUseSourcePixel(nIdx, no)) continue;
+            const dx = nx - x;
+            rSum += snap[no];
+            gSum += snap[no + 1];
+            bSum += snap[no + 2];
+            opaqueCount++;
+            if (dx < 0) hasLeft = true;
+            else if (dx > 0) hasRight = true;
+            if (dy < 0) hasTop = true;
+            else if (dy > 0) hasBottom = true;
+          }
+        }
+
+        if (opaqueCount >= 2 && ((hasLeft && hasRight) || (hasTop && hasBottom))) {
+          d[o] = Math.round(rSum / opaqueCount);
+          d[o + 1] = Math.round(gSum / opaqueCount);
+          d[o + 2] = Math.round(bSum / opaqueCount);
+          d[o + 3] = 255;
+        }
+      }
+    }
+  }
+}
+
+function distressMaskedEdges(
+  d: Uint8ClampedArray,
+  w: number,
+  h: number,
+  isTargetPixel: (idx: number) => boolean
+): void {
+  const alphaOrig = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) alphaOrig[i] = d[i * 4 + 3];
+
+  const alphaAt = (cx: number, cy: number): number => {
+    const x = Math.max(0, Math.min(w - 1, cx));
+    const y = Math.max(0, Math.min(h - 1, cy));
+    return alphaOrig[y * w + x];
+  };
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const idx = row + x;
+      if (!isTargetPixel(idx) || alphaOrig[idx] === 0) continue;
+
+      const nearEdge =
+        alphaAt(x - 1, y) < 20 ||
+        alphaAt(x + 1, y) < 20 ||
+        alphaAt(x, y - 1) < 20 ||
+        alphaAt(x, y + 1) < 20 ||
+        alphaAt(x - 2, y) < 20 ||
+        alphaAt(x + 2, y) < 20 ||
+        alphaAt(x, y - 2) < 20 ||
+        alphaAt(x, y + 2) < 20;
+      if (nearEdge) {
+        d[idx * 4 + 3] = 0;
+      }
+    }
+  }
+}
+
 /** 4. Eraser (Delete Design | Delete Halftones | Delete Border/Distress) */
 export function applyEraserStrokes(
   src: HTMLCanvasElement,
@@ -603,7 +702,6 @@ export function applyEraserStrokes(
   const d = img.data;
 
   if (mode === 'halftones') {
-    // Pass 1: harden any semi-transparent halftone pixels inside the brushed region back to solid alpha
     for (let i = 0; i < w * h; i++) {
       if (maskData[i * 4] < 128) continue;
       const o = i * 4;
@@ -611,95 +709,77 @@ export function applyEraserStrokes(
         d[o + 3] = 255;
       }
     }
-
-    // Pass 2 & 3: close interior halftone knockout holes back into solid color without erasing any artwork
-    for (let pass = 0; pass < 2; pass++) {
-      const snap = new Uint8ClampedArray(d);
-      for (let y = 0; y < h; y++) {
-        const row = y * w;
-        for (let x = 0; x < w; x++) {
-          const idx = row + x;
-          if (maskData[idx * 4] < 128) continue;
-          const o = idx * 4;
-          if (snap[o + 3] > 20) continue;
-
-          let rSum = 0;
-          let gSum = 0;
-          let bSum = 0;
-          let opaqueCount = 0;
-          let hasLeft = false;
-          let hasRight = false;
-          let hasTop = false;
-          let hasBottom = false;
-
-          const y0 = Math.max(0, y - 4);
-          const y1 = Math.min(h - 1, y + 4);
-          const x0 = Math.max(0, x - 4);
-          const x1 = Math.min(w - 1, x + 4);
-          for (let ny = y0; ny <= y1; ny++) {
-            const nrow = ny * w;
-            const dy = ny - y;
-            for (let nx = x0; nx <= x1; nx++) {
-              if (nx === x && ny === y) continue;
-              const no = (nrow + nx) * 4;
-              if (snap[no + 3] < 128) continue;
-              const dx = nx - x;
-              rSum += snap[no];
-              gSum += snap[no + 1];
-              bSum += snap[no + 2];
-              opaqueCount++;
-              if (dx < 0) hasLeft = true;
-              else if (dx > 0) hasRight = true;
-              if (dy < 0) hasTop = true;
-              else if (dy > 0) hasBottom = true;
-            }
-          }
-
-          if (opaqueCount >= 2 && ((hasLeft && hasRight) || (hasTop && hasBottom))) {
-            d[o] = Math.round(rSum / opaqueCount);
-            d[o + 1] = Math.round(gSum / opaqueCount);
-            d[o + 2] = Math.round(bSum / opaqueCount);
-            d[o + 3] = 255;
-          }
-        }
-      }
-    }
-
+    closeHalftoneHolesInRegion(
+      d,
+      w,
+      h,
+      () => true,
+      (idx) => maskData[idx * 4] >= 128
+    );
     ctx.putImageData(img, 0, 0);
     return out;
   }
 
-  const alphaOrig = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) alphaOrig[i] = d[i * 4 + 3];
+  distressMaskedEdges(d, w, h, (idx) => maskData[idx * 4] >= 128);
+  ctx.putImageData(img, 0, 0);
+  return out;
+}
 
-  const alphaAt = (cx: number, cy: number): number => {
-    const x = Math.max(0, Math.min(w - 1, cx));
-    const y = Math.max(0, Math.min(h - 1, cy));
-    return alphaOrig[y * w + x];
-  };
+/** 4b. Color-Targeted Eraser (Delete Design | Delete Halftones | Delete Border/Distress across entire artwork for picked color) */
+export function applyEraserByColor(
+  src: HTMLCanvasElement,
+  targetRgb: [number, number, number],
+  tolerance: number,
+  mode: 'design' | 'halftones' | 'border'
+): HTMLCanvasElement {
+  const out = cloneCanvas(src);
+  const w = out.width;
+  const h = out.height;
+  const ctx = out.getContext('2d', { willReadFrequently: true })!;
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  const totalPixels = w * h;
+  const [tr, tg, tb] = targetRgb;
 
-  for (let y = 0; y < h; y++) {
-    const row = y * w;
-    for (let x = 0; x < w; x++) {
-      const idx = row + x;
-      if (maskData[idx * 4] < 128 || alphaOrig[idx] === 0) continue;
-
-      // 'border': distress/chip edge pixels near transparent boundary
-      const nearEdge =
-        alphaAt(x - 1, y) < 20 ||
-        alphaAt(x + 1, y) < 20 ||
-        alphaAt(x, y - 1) < 20 ||
-        alphaAt(x, y + 1) < 20 ||
-        alphaAt(x - 2, y) < 20 ||
-        alphaAt(x + 2, y) < 20 ||
-        alphaAt(x, y - 2) < 20 ||
-        alphaAt(x, y + 2) < 20;
-      if (nearEdge) {
-        d[idx * 4 + 3] = 0;
-      }
+  const colorMask = new Uint8Array(totalPixels);
+  for (let i = 0; i < totalPixels; i++) {
+    const o = i * 4;
+    if (d[o + 3] <= 10) continue;
+    if (Math.hypot(d[o] - tr, d[o + 1] - tg, d[o + 2] - tb) <= tolerance) {
+      colorMask[i] = 1;
     }
   }
 
+  if (mode === 'design') {
+    for (let i = 0; i < totalPixels; i++) {
+      if (colorMask[i] === 1) {
+        d[i * 4 + 3] = 0;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return out;
+  }
+
+  if (mode === 'halftones') {
+    for (let i = 0; i < totalPixels; i++) {
+      if (colorMask[i] !== 1) continue;
+      const o = i * 4;
+      if (d[o + 3] > 20 && d[o + 3] < 255) {
+        d[o + 3] = 255;
+      }
+    }
+    closeHalftoneHolesInRegion(
+      d,
+      w,
+      h,
+      (nIdx) => colorMask[nIdx] === 1 || Math.hypot(d[nIdx * 4] - tr, d[nIdx * 4 + 1] - tg, d[nIdx * 4 + 2] - tb) <= tolerance,
+      () => true
+    );
+    ctx.putImageData(img, 0, 0);
+    return out;
+  }
+
+  distressMaskedEdges(d, w, h, (idx) => colorMask[idx] === 1);
   ctx.putImageData(img, 0, 0);
   return out;
 }

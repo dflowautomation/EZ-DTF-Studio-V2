@@ -417,7 +417,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     if (!el || !prepInteractive.activeTool) return;
     const pt = getNormCoords(e, el);
 
-    // 1. Click color picker (Remove By Color / Recolor Eyedropper / Recolor By Click / Add Halftone)
+    // 1. Click color picker (Remove By Color / Recolor Eyedropper / Recolor By Click / Add Halftone / Eraser Pick Color)
     if (prepInteractive.clickPickPurpose !== 'none') {
       const sampleTarget =
         prepInteractive.clickPickPurpose === 'bg-color' && rawSourceCanvas
@@ -425,7 +425,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           : prepInteractive.clickPickPurpose === 'halftone-color'
             ? baseDisplayCanvas ?? prepBaseCanvas
             : prepBaseCanvas ?? getSourceForMode(activeResult, surfaceMode);
-      const rgb = samplePixelRgb(sampleTarget, pt.x, pt.y) ?? [255, 255, 255];
+      const sampledRgb = samplePixelRgb(sampleTarget, pt.x, pt.y);
+      if (!sampledRgb && prepInteractive.clickPickPurpose === 'eraser-color') {
+        return;
+      }
+      const rgb = sampledRgb ?? [255, 255, 255];
       onPickCanvasColor({
         hex: rgbToHex(rgb[0], rgb[1], rgb[2]),
         rgb,
@@ -440,7 +444,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       const newStroke: PrepInteractiveState['eraserStrokes'][number] = {
         points: [pt],
         sizePx: prepInteractive.eraserSizePx,
-        brushType: prepInteractive.eraserBrushType,
+        brushType:
+          prepInteractive.eraserBrushType === 'pick-color'
+            ? 'circle'
+            : prepInteractive.eraserBrushType,
       };
       const baseStrokes = prepInteractive.eraserStrokes;
       dragModeRef.current = { type: 'eraser', baseStrokes, activeStroke: newStroke };

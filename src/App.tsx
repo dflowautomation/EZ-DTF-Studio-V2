@@ -63,6 +63,7 @@ import {
   type LayerOverride,
   type ManualHalftoneRule,
   type MeasurementUnit,
+  type NoHalftoneColorRule,
   type PrepToolId,
   type SurfacePreviewMode,
   type WorkspaceTab,
@@ -80,6 +81,7 @@ interface DesignSnapshot {
   preserveExactCanvas?: boolean;
   vectorSvg?: string;
   noHalftoneStrokes?: EraserStroke[];
+  noHalftoneColors?: NoHalftoneColorRule[];
   manualHalftoneRules?: ManualHalftoneRule[];
 }
 
@@ -600,6 +602,32 @@ export default function App() {
     ]
   );
 
+  const liveNoHalftoneColors = useMemo<NoHalftoneColorRule[] | undefined>(
+    () =>
+      prepInteractive.activeTool === 'eraser' &&
+        prepInteractive.eraserMode === 'halftones' &&
+        prepInteractive.eraserBrushType === 'pick-color' &&
+        activeSettings.enabled &&
+        prepInteractive.eraserColorRgb
+        ? [
+            {
+              rgb: prepInteractive.eraserColorRgb,
+              hex: prepInteractive.eraserColorHex,
+              tolerance: prepInteractive.eraserColorTolerance,
+            },
+          ]
+        : undefined,
+    [
+      prepInteractive.activeTool,
+      prepInteractive.eraserMode,
+      prepInteractive.eraserBrushType,
+      activeSettings.enabled,
+      prepInteractive.eraserColorRgb,
+      prepInteractive.eraserColorHex,
+      prepInteractive.eraserColorTolerance,
+    ]
+  );
+
   const liveManualHalftoneRules = useMemo<ManualHalftoneRule[] | undefined>(() => {
     if (prepInteractive.activeTool !== 'add-halftone') return undefined;
     if (prepInteractive.addHalftoneMode === 'color' && prepInteractive.addHalftoneColorRgb) {
@@ -674,6 +702,7 @@ export default function App() {
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: whiteEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
+            extraNoHalftoneColors: liveNoHalftoneColors,
             extraManualHalftoneRules: liveManualHalftoneRules,
           });
           if (renderSeqRef.current !== seq) return;
@@ -694,6 +723,7 @@ export default function App() {
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: blackEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
+            extraNoHalftoneColors: liveNoHalftoneColors,
             extraManualHalftoneRules: liveManualHalftoneRules,
           });
           if (renderSeqRef.current !== seq) return;
@@ -709,6 +739,7 @@ export default function App() {
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: blackEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
+            extraNoHalftoneColors: liveNoHalftoneColors,
             extraManualHalftoneRules: liveManualHalftoneRules,
           });
           if (renderSeqRef.current !== seq) return;
@@ -729,6 +760,7 @@ export default function App() {
             maxWorkingWidth: PREVIEW_WORKING_WIDTH,
             layerOverrides: whiteEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
+            extraNoHalftoneColors: liveNoHalftoneColors,
             extraManualHalftoneRules: liveManualHalftoneRules,
           });
           if (renderSeqRef.current !== seq) return;
@@ -756,6 +788,7 @@ export default function App() {
     buildEffectiveOverrides,
     soloLayerId,
     liveNoHalftoneStrokes,
+    liveNoHalftoneColors,
     liveManualHalftoneRules,
   ]);
 
@@ -974,6 +1007,7 @@ export default function App() {
           preserveExactCanvas: targetDesign.preserveExactCanvas,
           vectorSvg: targetDesign.vectorSvg,
           noHalftoneStrokes: targetDesign.noHalftoneStrokes,
+          noHalftoneColors: targetDesign.noHalftoneColors,
           manualHalftoneRules: targetDesign.manualHalftoneRules,
         };
 
@@ -1013,6 +1047,7 @@ export default function App() {
                 preserveExactCanvas: true,
                 vectorSvg: extra?.vectorSvg,
                 noHalftoneStrokes: extra?.clearNoHalftone ? undefined : d.noHalftoneStrokes,
+                noHalftoneColors: extra?.clearNoHalftone ? undefined : d.noHalftoneColors,
               }
               : d
           )
@@ -1040,6 +1075,7 @@ export default function App() {
         preserveExactCanvas: activeDesign.preserveExactCanvas,
         vectorSvg: activeDesign.vectorSvg,
         noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+        noHalftoneColors: activeDesign.noHalftoneColors,
         manualHalftoneRules: activeDesign.manualHalftoneRules,
       };
       setHistoryByDesign((prev) => {
@@ -1064,8 +1100,48 @@ export default function App() {
     [activeDesign, showToast]
   );
 
+  const handleCommitNoHalftoneColor = useCallback(
+    (rule: NoHalftoneColorRule) => {
+      if (!activeDesign) return;
+      const targetId = activeDesign.id;
+      const currentSnap: DesignSnapshot = {
+        sourceUrl: activeDesign.sourceUrl,
+        kind: activeDesign.kind,
+        preserveExactCanvas: activeDesign.preserveExactCanvas,
+        vectorSvg: activeDesign.vectorSvg,
+        noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+        noHalftoneColors: activeDesign.noHalftoneColors,
+        manualHalftoneRules: activeDesign.manualHalftoneRules,
+      };
+      setHistoryByDesign((prev) => {
+        const entry = prev[targetId] ?? { past: [], future: [] };
+        return {
+          ...prev,
+          [targetId]: {
+            past: [...entry.past.slice(-19), currentSnap],
+            future: [],
+          },
+        };
+      });
+      setDesigns((prev) =>
+        prev.map((d) =>
+          d.id === targetId
+            ? { ...d, noHalftoneColors: [...(d.noHalftoneColors ?? []), rule] }
+            : d
+        )
+      );
+      showToast('Removed halftones and restored solid color for picked color');
+    },
+    [activeDesign, showToast]
+  );
+
   const handleClearNoHalftoneStrokes = useCallback(() => {
-    if (!activeDesign || !activeDesign.noHalftoneStrokes?.length) return;
+    if (
+      !activeDesign ||
+      (!activeDesign.noHalftoneStrokes?.length && !activeDesign.noHalftoneColors?.length)
+    ) {
+      return;
+    }
     const targetId = activeDesign.id;
     const currentSnap: DesignSnapshot = {
       sourceUrl: activeDesign.sourceUrl,
@@ -1073,6 +1149,7 @@ export default function App() {
       preserveExactCanvas: activeDesign.preserveExactCanvas,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+      noHalftoneColors: activeDesign.noHalftoneColors,
       manualHalftoneRules: activeDesign.manualHalftoneRules,
     };
     setHistoryByDesign((prev) => {
@@ -1086,7 +1163,11 @@ export default function App() {
       };
     });
     setDesigns((prev) =>
-      prev.map((d) => (d.id === targetId ? { ...d, noHalftoneStrokes: undefined } : d))
+      prev.map((d) =>
+        d.id === targetId
+          ? { ...d, noHalftoneStrokes: undefined, noHalftoneColors: undefined }
+          : d
+      )
     );
     showToast('Restored automatic halftones across entire design');
   }, [activeDesign, showToast]);
@@ -1101,6 +1182,7 @@ export default function App() {
         preserveExactCanvas: activeDesign.preserveExactCanvas,
         vectorSvg: activeDesign.vectorSvg,
         noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+        noHalftoneColors: activeDesign.noHalftoneColors,
         manualHalftoneRules: activeDesign.manualHalftoneRules,
       };
       setHistoryByDesign((prev) => {
@@ -1139,6 +1221,7 @@ export default function App() {
         preserveExactCanvas: activeDesign.preserveExactCanvas,
         vectorSvg: activeDesign.vectorSvg,
         noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+        noHalftoneColors: activeDesign.noHalftoneColors,
         manualHalftoneRules: activeDesign.manualHalftoneRules,
       };
       setHistoryByDesign((prev) => {
@@ -1172,6 +1255,7 @@ export default function App() {
       preserveExactCanvas: activeDesign.preserveExactCanvas,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+      noHalftoneColors: activeDesign.noHalftoneColors,
       manualHalftoneRules: activeDesign.manualHalftoneRules,
     };
     setHistoryByDesign((prev) => {
@@ -1203,6 +1287,7 @@ export default function App() {
       preserveExactCanvas: activeDesign.preserveExactCanvas,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+      noHalftoneColors: activeDesign.noHalftoneColors,
       manualHalftoneRules: activeDesign.manualHalftoneRules,
     };
     setHistoryByDesign((prev) => {
@@ -1225,6 +1310,7 @@ export default function App() {
             preserveExactCanvas: prevSnap.preserveExactCanvas,
             vectorSvg: prevSnap.vectorSvg,
             noHalftoneStrokes: prevSnap.noHalftoneStrokes,
+            noHalftoneColors: prevSnap.noHalftoneColors,
             manualHalftoneRules: prevSnap.manualHalftoneRules,
           }
           : d
@@ -1242,6 +1328,7 @@ export default function App() {
       preserveExactCanvas: activeDesign.preserveExactCanvas,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
+      noHalftoneColors: activeDesign.noHalftoneColors,
       manualHalftoneRules: activeDesign.manualHalftoneRules,
     };
     setHistoryByDesign((prev) => {
@@ -1264,6 +1351,7 @@ export default function App() {
             preserveExactCanvas: nextSnap.preserveExactCanvas,
             vectorSvg: nextSnap.vectorSvg,
             noHalftoneStrokes: nextSnap.noHalftoneStrokes,
+            noHalftoneColors: nextSnap.noHalftoneColors,
             manualHalftoneRules: nextSnap.manualHalftoneRules,
           }
           : d
@@ -1652,8 +1740,12 @@ export default function App() {
         }}
         onCommitCanvas={handleCommitPrepCanvas}
         halftoneEnabled={activeSettings.enabled}
-        committedNoHalftoneCount={activeDesign.noHalftoneStrokes?.length ?? 0}
+        committedNoHalftoneCount={
+          (activeDesign.noHalftoneStrokes?.length ?? 0) +
+          (activeDesign.noHalftoneColors?.length ?? 0)
+        }
         onCommitNoHalftoneStrokes={handleCommitNoHalftoneStrokes}
+        onCommitNoHalftoneColor={handleCommitNoHalftoneColor}
         onClearNoHalftoneStrokes={handleClearNoHalftoneStrokes}
         committedManualHalftoneRules={activeDesign.manualHalftoneRules ?? []}
         onCommitManualHalftoneRule={handleCommitManualHalftoneRule}

@@ -10,6 +10,7 @@ import type {
   HalftoneSettings,
   LayerOverride,
   ManualHalftoneRule,
+  NoHalftoneColorRule,
   SurfacePreviewMode,
   WorkspaceTab,
 } from './types';
@@ -31,6 +32,7 @@ export interface PersistedDesignAsset {
   preserveExactCanvas?: boolean;
   vectorSvg?: string;
   noHalftoneStrokes?: EraserStroke[];
+  noHalftoneColors?: NoHalftoneColorRule[];
   manualHalftoneRules?: ManualHalftoneRule[];
   sourceBlob: Blob;
   initialSourceBlob?: Blob;
@@ -131,6 +133,7 @@ export async function saveStudioSession(params: SaveStudioSessionParams): Promis
         preserveExactCanvas: d.preserveExactCanvas,
         vectorSvg: d.vectorSvg,
         noHalftoneStrokes: d.noHalftoneStrokes,
+        noHalftoneColors: d.noHalftoneColors,
         manualHalftoneRules: d.manualHalftoneRules,
         sourceBlob,
         initialSourceBlob,
@@ -282,6 +285,7 @@ export function rehydratePersistedDesigns(persisted: PersistedDesignAsset[]): {
       preserveExactCanvas: item.preserveExactCanvas,
       vectorSvg: item.vectorSvg,
       noHalftoneStrokes: item.noHalftoneStrokes,
+      noHalftoneColors: item.noHalftoneColors,
       manualHalftoneRules: item.manualHalftoneRules,
     };
   });

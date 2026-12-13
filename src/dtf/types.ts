@@ -116,6 +116,13 @@ export interface EraserStroke {
   brushType: 'circle' | 'square' | 'soft';
 }
 
+export interface NoHalftoneColorRule {
+  rgb: [number, number, number];
+  hex: string;
+  /** Euclidean RGB color match tolerance (5..110) */
+  tolerance: number;
+}
+
 export interface RecolorBrushStroke {
   points: Array<{ x: number; y: number }>;
   sizePx: number;
@@ -208,6 +215,8 @@ export interface DesignAsset {
   vectorSvg?: string;
   /** Brush regions where halftones should be suppressed and rendered as solid ink */
   noHalftoneStrokes?: EraserStroke[];
+  /** Picked colors where halftones should be suppressed and rendered as solid ink */
+  noHalftoneColors?: NoHalftoneColorRule[];
   /** Manual halftone rules applied via Add Halftone (color pick or brushed area) */
   manualHalftoneRules?: ManualHalftoneRule[];
 }
