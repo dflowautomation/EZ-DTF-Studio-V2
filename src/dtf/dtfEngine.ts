@@ -1030,6 +1030,7 @@ export async function renderDtfTransfer(params: {
   widthInches: number;
   dpi?: number;
   maxWorkingWidth?: number; // omit for full 300 DPI export!
+  retainSourceResolution?: boolean;
   layerOverrides?: Record<string, LayerOverride>;
   skipUnderbase?: boolean;
   extraNoHalftoneStrokes?: EraserStroke[];
@@ -1043,6 +1044,7 @@ export async function renderDtfTransfer(params: {
     widthInches: rawWidthInches,
     dpi: rawDpi = 300,
     maxWorkingWidth,
+    retainSourceResolution = false,
     layerOverrides = {},
     skipUnderbase = false,
     extraNoHalftoneStrokes,
@@ -1062,7 +1064,18 @@ export async function renderDtfTransfer(params: {
 
   let w = exportWidthPx;
   let h = exportHeightPx;
-  if (maxWorkingWidth && Math.max(w, h) > maxWorkingWidth) {
+  if (retainSourceResolution) {
+    w = cropped.width;
+    h = cropped.height;
+    if (settings.enabled && Math.max(w, h) < 1120) {
+      const targetMax = Math.min(Math.max(exportWidthPx, exportHeightPx), 1120);
+      if (targetMax > Math.max(w, h)) {
+        const upScale = targetMax / Math.max(w, h);
+        w = Math.max(1, Math.round(w * upScale));
+        h = Math.max(1, Math.round(h * upScale));
+      }
+    }
+  } else if (maxWorkingWidth && Math.max(w, h) > maxWorkingWidth) {
     const scale = maxWorkingWidth / Math.max(w, h);
     w = Math.max(1, Math.round(w * scale));
     h = Math.max(1, Math.round(h * scale));

@@ -85,8 +85,6 @@ interface DesignSnapshot {
   manualHalftoneRules?: ManualHalftoneRule[];
 }
 
-const PREVIEW_WORKING_WIDTH = 1120;
-
 export default function App() {
   const [designs, setDesigns] = useState<DesignAsset[]>([]);
   const [activeDesignId, setActiveDesignId] = useState<string>('');
@@ -699,7 +697,7 @@ export default function App() {
             settings: activeSettings,
             widthInches: activeWidthInches,
             dpi: 300,
-            maxWorkingWidth: PREVIEW_WORKING_WIDTH,
+            retainSourceResolution: true,
             layerOverrides: whiteEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
             extraNoHalftoneColors: liveNoHalftoneColors,
@@ -720,7 +718,7 @@ export default function App() {
             settings: activeSettings,
             widthInches: activeWidthInches,
             dpi: 300,
-            maxWorkingWidth: PREVIEW_WORKING_WIDTH,
+            retainSourceResolution: true,
             layerOverrides: blackEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
             extraNoHalftoneColors: liveNoHalftoneColors,
@@ -736,7 +734,7 @@ export default function App() {
             settings: activeSettings,
             widthInches: activeWidthInches,
             dpi: 300,
-            maxWorkingWidth: PREVIEW_WORKING_WIDTH,
+            retainSourceResolution: true,
             layerOverrides: blackEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
             extraNoHalftoneColors: liveNoHalftoneColors,
@@ -757,7 +755,7 @@ export default function App() {
             settings: activeSettings,
             widthInches: activeWidthInches,
             dpi: 300,
-            maxWorkingWidth: PREVIEW_WORKING_WIDTH,
+            retainSourceResolution: true,
             layerOverrides: whiteEffOverrides,
             extraNoHalftoneStrokes: liveNoHalftoneStrokes,
             extraNoHalftoneColors: liveNoHalftoneColors,

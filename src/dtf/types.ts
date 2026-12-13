@@ -388,14 +388,14 @@ export const PRINT_SIZE_PRESETS: PrintSizePreset[] = [
 export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
   if (kind === 'typographic-graphic') {
     return {
-      enabled: true,
+      enabled: false,
       lpi: 36,
       angle: 45,
       dotShape: 'circle',
       darkThreshold: 62,
       softnessVentilation: 28,
       protectFineEdges: true,
-      hardAlphaDTF: true,
+      hardAlphaDTF: false,
       blackShirtKeyline: false,
       blackShirtKeylineWidthMm: 1.1,
       blackShirtTypographicStyle: 'inverted-white',
@@ -405,14 +405,14 @@ export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
   }
   if (kind === 'full-color') {
     return {
-      enabled: true,
+      enabled: false,
       lpi: 40,
       angle: 45,
       dotShape: 'circle',
       darkThreshold: 68,
       softnessVentilation: 30,
       protectFineEdges: true,
-      hardAlphaDTF: true,
+      hardAlphaDTF: false,
       blackShirtKeyline: false,
       blackShirtKeylineWidthMm: 1.1,
       blackShirtTypographicStyle: 'inverted-white',
@@ -421,14 +421,14 @@ export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
     };
   }
   return {
-    enabled: true,
+    enabled: false,
     lpi: 40,
     angle: 45,
     dotShape: 'circle',
     darkThreshold: 68,
     softnessVentilation: 30,
     protectFineEdges: true,
-    hardAlphaDTF: true,
+    hardAlphaDTF: false,
     blackShirtKeyline: true,
     blackShirtKeylineWidthMm: 1.1,
     blackShirtTypographicStyle: 'inverted-white',

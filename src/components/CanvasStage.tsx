@@ -1396,7 +1396,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                     >
                       <CanvasMirror
                         source={afterCanvas}
-                        pixelated={zoom >= 2.5}
+                        pixelated={zoom >= 2.5 && settings.enabled}
                         className={canvasSizeClass}
                       />
                     </div>
@@ -1408,7 +1408,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                     >
                       <CanvasMirror
                         source={beforeCanvas}
-                        pixelated={zoom >= 2.5}
+                        pixelated={zoom >= 2.5 && settings.enabled}
                         className={`w-full h-full block ${sameAspect ? 'object-fill' : 'object-contain'
                           }`}
                       />
@@ -1470,7 +1470,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             ) : displayCanvas ? (
               <CanvasMirror
                 source={displayCanvas}
-                pixelated={zoom >= 2.5}
+                pixelated={zoom >= 2.5 && settings.enabled}
                 className={
                   zoom === 1
                     ? 'block max-w-full max-h-[380px] sm:max-h-[420px] lg:max-h-[calc(100dvh-230px)] w-auto h-auto object-contain'
