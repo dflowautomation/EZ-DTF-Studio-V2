@@ -1129,25 +1129,71 @@ export async function renderDtfTransfer(params: {
   }
 
   // Enforce safe browser canvas dimension and pixel-area ceilings
+  const needsOuterRim =
+    variation === 'black' &&
+    (settings.blackShirtKeyline ||
+      (design.kind === 'full-color' && settings.blackShirtColorStyle === 'vivid-lift') ||
+      (design.kind === 'typographic-graphic' &&
+        settings.blackShirtTypographicStyle === 'vivid-royal'));
+
+  let drawW = w;
+  let drawH = h;
+  let rimPadPx = 0;
+  if (needsOuterRim) {
+    const keylineMm = Math.max(0.2, Math.min(8, settings.blackShirtKeylineWidthMm ?? 1.1));
+    const baseWorkingPpi = drawW / widthInches;
+    rimPadPx = Math.ceil((keylineMm / 25.4) * baseWorkingPpi) + 4;
+    w = drawW + rimPadPx * 2;
+    h = drawH + rimPadPx * 2;
+  }
+
   const MAX_CANVAS_DIM = 8192;
   const MAX_CANVAS_AREA = 33_554_432;
   if (w > MAX_CANVAS_DIM || h > MAX_CANVAS_DIM) {
     const dimScale = MAX_CANVAS_DIM / Math.max(w, h);
     w = Math.max(1, Math.round(w * dimScale));
     h = Math.max(1, Math.round(h * dimScale));
+    if (rimPadPx > 0) rimPadPx = Math.round(rimPadPx * dimScale);
   }
   if (w * h > MAX_CANVAS_AREA) {
     const areaScale = Math.sqrt(MAX_CANVAS_AREA / (w * h));
     w = Math.max(1, Math.round(w * areaScale));
     h = Math.max(1, Math.round(h * areaScale));
+    if (rimPadPx > 0) rimPadPx = Math.round(rimPadPx * areaScale);
+  }
+  if (rimPadPx > 0) {
+    rimPadPx = Math.min(rimPadPx, Math.floor(Math.min(w, h) / 3));
+    drawW = Math.max(1, w - rimPadPx * 2);
+    drawH = Math.max(1, h - rimPadPx * 2);
+  } else {
+    drawW = w;
+    drawH = h;
   }
 
-  // Draw cropped original onto working canvas
+  let hasSrcAlpha = false;
+  if (rimPadPx > 0) {
+    const cctx = cropped.canvas.getContext('2d', { willReadFrequently: true });
+    if (cctx) {
+      const cData = cctx.getImageData(0, 0, cropped.width, cropped.height).data;
+      for (let i = 3; i < cData.length; i += 4) {
+        if (cData[i] < 245) {
+          hasSrcAlpha = true;
+          break;
+        }
+      }
+    }
+  }
+
+  // Draw cropped original onto working canvas (with optional bleed margin for outer separation rim)
   const origCanvas = createCanvas(w, h);
   const octx = origCanvas.getContext('2d', { willReadFrequently: true })!;
   octx.imageSmoothingEnabled = true;
   octx.imageSmoothingQuality = 'high';
-  octx.drawImage(cropped.canvas, 0, 0, w, h);
+  if (rimPadPx > 0 && !hasSrcAlpha && !design.preserveExactCanvas) {
+    octx.fillStyle = '#ffffff';
+    octx.fillRect(0, 0, w, h);
+  }
+  octx.drawImage(cropped.canvas, rimPadPx, rimPadPx, drawW, drawH);
 
   const srcImageData = octx.getImageData(0, 0, w, h);
   const src = srcImageData.data;
@@ -1155,17 +1201,18 @@ export async function renderDtfTransfer(params: {
   const byteLength = totalPixels * 4;
 
   // Physical scale: pixels per inch at current working resolution
-  const workingPpi = w / widthInches;
+  const workingPpi = drawW / widthInches;
   const cellPx = Math.max(2.6, workingPpi / Math.max(16, settings.lpi));
   const angleRad = (settings.angle * Math.PI) / 180;
   const cosA = Math.cos(angleRad);
   const sinA = Math.sin(angleRad);
 
-  let hasSrcAlpha = false;
-  for (let i = 3; i < src.length; i += 4) {
-    if (src[i] < 245) {
-      hasSrcAlpha = true;
-      break;
+  if (rimPadPx === 0) {
+    for (let i = 3; i < src.length; i += 4) {
+      if (src[i] < 245) {
+        hasSrcAlpha = true;
+        break;
+      }
     }
   }
 
