@@ -4,7 +4,7 @@
  */
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileArchive, Maximize, Minimize, PanelLeft, SlidersHorizontal, SplitSquareHorizontal } from 'lucide-react';
+import { FileArchive, Maximize, Minimize, PanelLeft, Redo2, SlidersHorizontal, SplitSquareHorizontal, Undo2 } from 'lucide-react';
 import { ButtonHoverTooltip } from './components/ButtonHoverTooltip';
 import { CanvasStage } from './components/CanvasStage';
 import { LeftSidebar } from './components/LeftSidebar';
@@ -1376,6 +1376,36 @@ export default function App() {
     showToast('Redid artwork edit');
   }, [activeDesign, activeHistory.future, showToast]);
 
+  useEffect(() => {
+    const onUndoRedoKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (activeHistory.past.length > 0) {
+          e.preventDefault();
+          handleUndoPrep();
+        }
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        if (activeHistory.future.length > 0) {
+          e.preventDefault();
+          handleRedoPrep();
+        }
+      }
+    };
+    window.addEventListener('keydown', onUndoRedoKeyDown);
+    return () => window.removeEventListener('keydown', onUndoRedoKeyDown);
+  }, [activeHistory.past.length, activeHistory.future.length, handleUndoPrep, handleRedoPrep]);
+
   const handleFlattenToColor = useCallback(
     (hexColor: string | null) => {
       if (!activeDesign || !prepBaseCanvas) return;
@@ -1938,6 +1968,30 @@ export default function App() {
               <span className="hidden md:inline lg:hidden">Inspector</span>
             </button>
           )}
+
+          <div className="inline-flex items-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-btn)] overflow-hidden shrink-0">
+            <button
+              type="button"
+              disabled={!activeDesign || activeHistory.past.length === 0}
+              onClick={handleUndoPrep}
+              aria-label="Undo last artwork edit"
+              data-tooltip="Undo last artwork edit (Ctrl+Z)"
+              className="h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-btn-hover)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <div className="w-px h-4 bg-[var(--border-subtle)]" aria-hidden="true" />
+            <button
+              type="button"
+              disabled={!activeDesign || activeHistory.future.length === 0}
+              onClick={handleRedoPrep}
+              aria-label="Redo artwork edit"
+              data-tooltip="Redo artwork edit (Ctrl+Y)"
+              className="h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-btn-hover)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+          </div>
 
           <button
             type="button"
