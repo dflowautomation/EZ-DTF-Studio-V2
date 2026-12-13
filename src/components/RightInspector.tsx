@@ -5,6 +5,7 @@ import {
   EyeOff,
   FileArchive,
   FileStack,
+  Printer,
   RotateCcw,
   X,
 } from 'lucide-react';
@@ -33,6 +34,8 @@ interface RightInspectorProps {
   onExportPng: () => void;
   onExportPsd: () => void;
   onExportBothShirtsZip: () => void;
+  onOpenRipModal?: () => void;
+  ripHotFolderConnected?: boolean;
   hasManualHalftones?: boolean;
   onCloseDrawer?: () => void;
 }
@@ -61,6 +64,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onExportPng,
   onExportPsd,
   onExportBothShirtsZip,
+  onOpenRipModal,
+  ripHotFolderConnected = false,
   hasManualHalftones = false,
   onCloseDrawer,
 }) => {
@@ -523,6 +528,25 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             Download 300 DPI PNG ({variation === 'white' ? 'White' : 'Black'} Shirt)
           </span>
         </button>
+
+        {onOpenRipModal && (
+          <button
+            type="button"
+            disabled={Boolean(exportingLabel)}
+            data-tooltip="Configure RIP profile, spot white channel, and send directly to your RIP Hot Folder"
+            onClick={onOpenRipModal}
+            className="w-full py-2 px-3 rounded-lg bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] disabled:opacity-60 text-[var(--text-primary)] text-xs font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5 text-[#3B82F6]" />
+            <span>Send to RIP</span>
+            {ripHotFolderConnected && (
+              <span
+                aria-label="Hot Folder connected"
+                className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
+              />
+            )}
+          </button>
+        )}
 
         <div className="grid grid-cols-2 gap-2">
           <button

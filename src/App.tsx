@@ -48,6 +48,19 @@ import {
   type PersistedStudioSession,
 } from './dtf/sessionStorage';
 import {
+  getPresetForSoftware,
+  type RipJobRecord,
+  type RipProfile,
+} from './dtf/ripTypes';
+import {
+  getRipHotFolderHandle,
+  loadActiveRipProfileId,
+  loadRipJobHistory,
+  loadRipProfiles,
+  saveActiveRipProfileId,
+  saveRipProfiles,
+} from './dtf/ripStorage';
+import {
   getDefaultHalftoneSettings,
   getGarmentSizeSpec,
   type AppTheme,
@@ -71,6 +84,12 @@ import {
 
 const PrintSpecsView = lazy(() =>
   import('./components/PrintSpecsView').then((m) => ({ default: m.PrintSpecsView }))
+);
+
+const RipIntegrationModal = lazy(() =>
+  import('./components/RipIntegrationModal').then((m) => ({
+    default: m.RipIntegrationModal,
+  }))
 );
 
 const loadExporters = () => import('./dtf/exporters');
@@ -171,6 +190,13 @@ export default function App() {
   >({});
   const [pendingSavedSession, setPendingSavedSession] = useState<PersistedStudioSession | null>(null);
   const [sessionDecisionMade, setSessionDecisionMade] = useState<boolean>(false);
+  const [ripModalOpen, setRipModalOpen] = useState<boolean>(false);
+  const [ripProfiles, setRipProfiles] = useState<RipProfile[]>(() => loadRipProfiles());
+  const [activeRipProfileId, setActiveRipProfileId] = useState<string>(() =>
+    loadActiveRipProfileId()
+  );
+  const [ripJobs, setRipJobs] = useState<RipJobRecord[]>(() => loadRipJobHistory());
+  const [ripFolderConnected, setRipFolderConnected] = useState<boolean>(false);
 
   const renderSeqRef = useRef(0);
   const saveSeqRef = useRef(0);
@@ -216,7 +242,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (settingsOpen || pendingSavedSession) return;
+    if (settingsOpen || pendingSavedSession || ripModalOpen) return;
     if (!mobileDrawer && !prepInteractive.activeTool) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -229,7 +255,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, mobileDrawer, prepInteractive.activeTool]);
+  }, [settingsOpen, pendingSavedSession, ripModalOpen, mobileDrawer, prepInteractive.activeTool]);
 
   useEffect(() => {
     if (workspaceTab === 'specs') {
@@ -318,6 +344,66 @@ export default function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 4200);
   }, []);
+
+  const activeRipProfile = useMemo(
+    () => ripProfiles.find((p) => p.id === activeRipProfileId) ?? ripProfiles[0],
+    [ripProfiles, activeRipProfileId]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const profileId = activeRipProfile?.id ?? activeRipProfileId;
+    if (!profileId) {
+      setRipFolderConnected(false);
+      return;
+    }
+    getRipHotFolderHandle(profileId)
+      .then((handle) => {
+        if (!cancelled) setRipFolderConnected(Boolean(handle));
+      })
+      .catch(() => {
+        if (!cancelled) setRipFolderConnected(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRipProfile?.id, activeRipProfile?.linkedFolderName, activeRipProfileId, ripModalOpen]);
+
+  const handleSelectRipProfile = useCallback((id: string) => {
+    setActiveRipProfileId(id);
+    saveActiveRipProfileId(id);
+  }, []);
+
+  const handleUpdateRipProfile = useCallback((updated: RipProfile) => {
+    setRipProfiles((prev) => {
+      const exists = prev.some((p) => p.id === updated.id);
+      const next = exists
+        ? prev.map((p) => (p.id === updated.id ? updated : p))
+        : [...prev, updated];
+      saveRipProfiles(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetRipProfilePreset = useCallback(
+    (id: string) => {
+      setRipProfiles((prev) => {
+        const next = prev.map((p) => {
+          if (p.id !== id) return p;
+          const preset = getPresetForSoftware(p.software);
+          return {
+            ...preset,
+            id: p.id,
+            linkedFolderName: p.linkedFolderName,
+          };
+        });
+        saveRipProfiles(next);
+        return next;
+      });
+      showToast('Reset RIP profile to recommended preset defaults');
+    },
+    [showToast]
+  );
 
   // Check on startup if the previous live session saved work in IndexedDB
   useEffect(() => {
@@ -1882,6 +1968,8 @@ export default function App() {
     onExportBothShirtsZip: () => {
       if (activeDesign) handleExportDesignBundle(activeDesign.id);
     },
+    onOpenRipModal: () => setRipModalOpen(true),
+    ripHotFolderConnected: ripFolderConnected,
     hasManualHalftones:
       Boolean(activeDesign?.manualHalftoneRules?.length) ||
       Boolean(liveManualHalftoneRules?.length),
@@ -2237,6 +2325,31 @@ export default function App() {
           onStartEmpty={handleStartEmptyStudio}
         />
       )}
+
+      {/* Send to RIP Software Modal */}
+      <Suspense fallback={null}>
+        {ripModalOpen && (
+          <RipIntegrationModal
+            open={ripModalOpen}
+            onClose={() => setRipModalOpen(false)}
+            design={activeDesign}
+            variation={variation}
+            settings={activeSettings}
+            widthInches={activeWidthInches}
+            heightInches={activeHeightInches}
+            hasSemiTransparentPixels={activeResult?.metrics.hasSemiTransparentPixels ?? false}
+            layerOverrides={layerOverridesByKey[activeLayerKey] ?? {}}
+            profiles={ripProfiles}
+            activeProfileId={activeRipProfile?.id ?? activeRipProfileId}
+            onSelectProfile={handleSelectRipProfile}
+            onUpdateProfile={handleUpdateRipProfile}
+            onResetProfilePreset={handleResetRipProfilePreset}
+            jobs={ripJobs}
+            onJobsChange={setRipJobs}
+            onNotify={showToast}
+          />
+        )}
+      </Suspense>
 
       {/* Global 2-second button hover descriptions */}
       <ButtonHoverTooltip />
