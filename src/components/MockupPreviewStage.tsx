@@ -1148,8 +1148,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
             {placement === 'full-front' || placement === 'full-back' || placement === 'oversized'
               ? `${PLACEMENT_META[placement].label} (${formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)})`
               : formatPlacementShortSpec(placement, unit)}
-            {activeApparel.supportsSizing && effectiveChestInches
-              ? ` · ${garmentSize} ${fitLabel} (${formatLength(effectiveChestInches, unit, 1, 1)} chest)`
+            {activeApparel.supportsSizing && effectiveChestInches && activeSizeSpec
+              ? ` · ${garmentSize} ${fitLabel} (${formatLength(effectiveChestInches, unit, 1, 1)} × ${formatLength(activeSizeSpec.lengthInches, unit, 1, 1)})`
               : ' · One Size'}
             {hasZoomCrop && sleeveCloseup ? ' · 2.3× Sleeve Zoom' : ''}
           </div>

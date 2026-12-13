@@ -165,7 +165,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     chestOffsetInches: 0,
     whiteImageUrl: apparelImg('tshirt_blank_white_front_1796873979234.jpg'),
     torsoWidthNorm: 0.56,
-    torsoInches: 20.5,
+    torsoInches: 20.0,
     placements: ['full-front', 'left-chest', 'full-back', 'left-sleeve', 'right-sleeve', 'oversized'],
     defaultPlacement: 'full-front',
     zones: {
@@ -215,7 +215,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     chestOffsetInches: 1.5,
     whiteImageUrl: apparelImg('apparel_hoodie_white_1796876341888.jpg'),
     torsoWidthNorm: 0.52,
-    torsoInches: 22.0,
+    torsoInches: 21.5,
     placements: ['full-front', 'left-chest', 'full-back', 'left-sleeve', 'right-sleeve', 'oversized'],
     defaultPlacement: 'full-front',
     zones: {
@@ -266,7 +266,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     chestOffsetInches: 0,
     whiteImageUrl: apparelImg('apparel_longsleeve_white_1796876342692.jpg'),
     torsoWidthNorm: 0.52,
-    torsoInches: 20.5,
+    torsoInches: 20.0,
     placements: ['full-front', 'left-chest', 'full-back', 'left-sleeve', 'right-sleeve', 'oversized'],
     defaultPlacement: 'full-front',
     zones: {
@@ -416,7 +416,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     chestOffsetInches: 0,
     whiteImageUrl: apparelImg('apparel_polo_white_1796876344028.jpg'),
     torsoWidthNorm: 0.56,
-    torsoInches: 20.5,
+    torsoInches: 20.0,
     placements: ['left-chest', 'full-front', 'full-back', 'left-sleeve', 'right-sleeve'],
     defaultPlacement: 'left-chest',
     zones: {
@@ -1437,14 +1437,14 @@ export function renderApparelMockupCanvas(params: {
       } else if (placement === 'left-sleeve' || placement === 'right-sleeve') {
         const sleevePrintInches =
           safeWidthInches <= 5.0 ? safeWidthInches : sizeSpec.sleeveWidthInches;
-        const refScale = (sleevePrintInches / 3.75) * (22.0 / effectiveChestInches);
+        const refScale = (sleevePrintInches / 3.75) * (20.0 / effectiveChestInches);
         const baseNorm = zone.fixedWidthNorm ?? 0.18;
         baseDrawWAtScale1 =
           baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale));
       } else if (placement === 'left-side' || placement === 'right-side') {
         const sidePrintInches =
           safeWidthInches <= 6.5 ? safeWidthInches : sizeSpec.sidePanelWidthInches;
-        const refScale = (sidePrintInches / 4.75) * (22.0 / effectiveChestInches);
+        const refScale = (sidePrintInches / 4.75) * (20.0 / effectiveChestInches);
         const baseNorm = zone.fixedWidthNorm ?? 0.26;
         baseDrawWAtScale1 =
           baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale));

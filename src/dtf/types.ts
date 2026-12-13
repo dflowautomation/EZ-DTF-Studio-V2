@@ -332,6 +332,8 @@ export interface GarmentSizeSpec {
   fit: GarmentFit;
   /** Physical flat-lay pit-to-pit chest width in inches */
   chestInches: number;
+  /** Physical flat-lay body length in inches */
+  lengthInches: number;
   /** Calibrated 300 DPI Full Front / Full Back transfer width in inches */
   printWidthInches: number;
   /** Calibrated Left Chest print width in inches */
@@ -348,22 +350,22 @@ export interface GarmentSizeSpec {
 
 export const GARMENT_SIZE_CHART: Record<GarmentFit, Record<GarmentSize, GarmentSizeSpec>> = {
   standard: {
-    XS: { size: 'XS', fit: 'standard', chestInches: 17.0, printWidthInches: 8.5, pocketWidthInches: 3.5, sleeveWidthInches: 3.0, sidePanelWidthInches: 4.0, mockupScaleX: 0.87, mockupScaleY: 0.89 },
-    S: { size: 'S', fit: 'standard', chestInches: 18.5, printWidthInches: 9.5, pocketWidthInches: 3.75, sleeveWidthInches: 3.25, sidePanelWidthInches: 4.25, mockupScaleX: 0.9, mockupScaleY: 0.92 },
-    M: { size: 'M', fit: 'standard', chestInches: 20.0, printWidthInches: 10.5, pocketWidthInches: 4.0, sleeveWidthInches: 3.5, sidePanelWidthInches: 4.5, mockupScaleX: 0.93, mockupScaleY: 0.95 },
-    L: { size: 'L', fit: 'standard', chestInches: 22.0, printWidthInches: 11.5, pocketWidthInches: 4.0, sleeveWidthInches: 3.75, sidePanelWidthInches: 4.75, mockupScaleX: 0.97, mockupScaleY: 0.97 },
-    XL: { size: 'XL', fit: 'standard', chestInches: 24.0, printWidthInches: 12.5, pocketWidthInches: 4.25, sleeveWidthInches: 4.0, sidePanelWidthInches: 5.0, mockupScaleX: 1.0, mockupScaleY: 0.99 },
-    '2XL': { size: '2XL', fit: 'standard', chestInches: 26.0, printWidthInches: 13.5, pocketWidthInches: 4.5, sleeveWidthInches: 4.25, sidePanelWidthInches: 5.25, mockupScaleX: 1.03, mockupScaleY: 1.01 },
-    '3XL': { size: '3XL', fit: 'standard', chestInches: 28.0, printWidthInches: 14.5, pocketWidthInches: 4.5, sleeveWidthInches: 4.5, sidePanelWidthInches: 5.5, mockupScaleX: 1.06, mockupScaleY: 1.03 },
+    XS: { size: 'XS', fit: 'standard', chestInches: 17.0, lengthInches: 24.0, printWidthInches: 8.5, pocketWidthInches: 3.5, sleeveWidthInches: 3.0, sidePanelWidthInches: 4.0, mockupScaleX: 0.85, mockupScaleY: 0.90 },
+    S: { size: 'S', fit: 'standard', chestInches: 18.0, lengthInches: 24.5, printWidthInches: 9.5, pocketWidthInches: 3.5, sleeveWidthInches: 3.25, sidePanelWidthInches: 4.25, mockupScaleX: 0.89, mockupScaleY: 0.92 },
+    M: { size: 'M', fit: 'standard', chestInches: 19.0, lengthInches: 25.0, printWidthInches: 10.0, pocketWidthInches: 3.75, sleeveWidthInches: 3.5, sidePanelWidthInches: 4.5, mockupScaleX: 0.93, mockupScaleY: 0.94 },
+    L: { size: 'L', fit: 'standard', chestInches: 20.0, lengthInches: 26.0, printWidthInches: 10.5, pocketWidthInches: 4.0, sleeveWidthInches: 3.5, sidePanelWidthInches: 4.5, mockupScaleX: 0.96, mockupScaleY: 0.96 },
+    XL: { size: 'XL', fit: 'standard', chestInches: 21.0, lengthInches: 27.0, printWidthInches: 11.0, pocketWidthInches: 4.0, sleeveWidthInches: 3.75, sidePanelWidthInches: 4.75, mockupScaleX: 0.99, mockupScaleY: 0.98 },
+    '2XL': { size: '2XL', fit: 'standard', chestInches: 22.0, lengthInches: 28.0, printWidthInches: 11.5, pocketWidthInches: 4.25, sleeveWidthInches: 4.0, sidePanelWidthInches: 5.0, mockupScaleX: 1.02, mockupScaleY: 1.00 },
+    '3XL': { size: '3XL', fit: 'standard', chestInches: 23.0, lengthInches: 31.0, printWidthInches: 12.0, pocketWidthInches: 4.5, sleeveWidthInches: 4.25, sidePanelWidthInches: 5.25, mockupScaleX: 1.05, mockupScaleY: 1.05 },
   },
   oversized: {
-    XS: { size: 'XS', fit: 'oversized', chestInches: 18.5, printWidthInches: 11.0, pocketWidthInches: 4.0, sleeveWidthInches: 3.5, sidePanelWidthInches: 4.5, mockupScaleX: 0.92, mockupScaleY: 0.91 },
-    S: { size: 'S', fit: 'oversized', chestInches: 20.0, printWidthInches: 12.0, pocketWidthInches: 4.25, sleeveWidthInches: 3.75, sidePanelWidthInches: 4.75, mockupScaleX: 0.95, mockupScaleY: 0.94 },
-    M: { size: 'M', fit: 'oversized', chestInches: 21.5, printWidthInches: 13.0, pocketWidthInches: 4.5, sleeveWidthInches: 4.0, sidePanelWidthInches: 5.0, mockupScaleX: 0.98, mockupScaleY: 0.97 },
-    L: { size: 'L', fit: 'oversized', chestInches: 23.0, printWidthInches: 14.0, pocketWidthInches: 4.5, sleeveWidthInches: 4.25, sidePanelWidthInches: 5.25, mockupScaleX: 1.01, mockupScaleY: 0.99 },
-    XL: { size: 'XL', fit: 'oversized', chestInches: 24.5, printWidthInches: 14.5, pocketWidthInches: 4.75, sleeveWidthInches: 4.5, sidePanelWidthInches: 5.5, mockupScaleX: 1.04, mockupScaleY: 1.01 },
-    '2XL': { size: '2XL', fit: 'oversized', chestInches: 26.0, printWidthInches: 15.25, pocketWidthInches: 4.75, sleeveWidthInches: 4.75, sidePanelWidthInches: 5.75, mockupScaleX: 1.06, mockupScaleY: 1.03 },
-    '3XL': { size: '3XL', fit: 'oversized', chestInches: 27.5, printWidthInches: 16.0, pocketWidthInches: 5.0, sleeveWidthInches: 5.0, sidePanelWidthInches: 6.0, mockupScaleX: 1.08, mockupScaleY: 1.04 },
+    XS: { size: 'XS', fit: 'oversized', chestInches: 19.0, lengthInches: 25.0, printWidthInches: 10.0, pocketWidthInches: 3.75, sleeveWidthInches: 3.5, sidePanelWidthInches: 4.5, mockupScaleX: 0.93, mockupScaleY: 0.94 },
+    S: { size: 'S', fit: 'oversized', chestInches: 20.0, lengthInches: 26.0, printWidthInches: 10.5, pocketWidthInches: 4.0, sleeveWidthInches: 3.5, sidePanelWidthInches: 4.5, mockupScaleX: 0.96, mockupScaleY: 0.96 },
+    M: { size: 'M', fit: 'oversized', chestInches: 21.0, lengthInches: 27.0, printWidthInches: 11.0, pocketWidthInches: 4.0, sleeveWidthInches: 3.75, sidePanelWidthInches: 4.75, mockupScaleX: 0.99, mockupScaleY: 0.98 },
+    L: { size: 'L', fit: 'oversized', chestInches: 22.0, lengthInches: 28.0, printWidthInches: 11.5, pocketWidthInches: 4.25, sleeveWidthInches: 4.0, sidePanelWidthInches: 5.0, mockupScaleX: 1.02, mockupScaleY: 1.00 },
+    XL: { size: 'XL', fit: 'oversized', chestInches: 23.0, lengthInches: 29.0, printWidthInches: 12.0, pocketWidthInches: 4.5, sleeveWidthInches: 4.25, sidePanelWidthInches: 5.25, mockupScaleX: 1.04, mockupScaleY: 1.02 },
+    '2XL': { size: '2XL', fit: 'oversized', chestInches: 24.0, lengthInches: 30.0, printWidthInches: 12.5, pocketWidthInches: 4.5, sleeveWidthInches: 4.5, sidePanelWidthInches: 5.5, mockupScaleX: 1.06, mockupScaleY: 1.04 },
+    '3XL': { size: '3XL', fit: 'oversized', chestInches: 25.0, lengthInches: 31.0, printWidthInches: 13.0, pocketWidthInches: 4.75, sleeveWidthInches: 4.75, sidePanelWidthInches: 5.75, mockupScaleX: 1.08, mockupScaleY: 1.06 },
   },
 };
 

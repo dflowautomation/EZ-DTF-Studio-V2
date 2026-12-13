@@ -1019,7 +1019,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] mb-1.5">
                 <span>Apparel Fit</span>
                 <span className="font-mono-tabular text-[var(--text-secondary)]">
-                  {activeApparelLabel} · {formatLength(effectiveChestInches, unit, 1, 1)} chest
+                  {activeApparelLabel} · {formatLength(effectiveChestInches, unit, 1, 1)} × {formatLength(activeSizeSpec.lengthInches, unit, 1, 1)}
                 </span>
               </div>
               <div
@@ -1072,7 +1072,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       <button
                         key={sz}
                         type="button"
-                        data-tooltip={`Set size ${sz} (${formatCompactLength(spec.printWidthInches, unit)} recommended print width)`}
+                        data-tooltip={`Set size ${sz} (${formatLength(spec.chestInches + chestOffsetInches, unit, 1, 1)} × ${formatLength(spec.lengthInches, unit, 1, 1)} shirt · ${formatCompactLength(spec.printWidthInches, unit)} print)`}
                         onClick={() => onChangeGarmentSize(sz)}
                         className={`py-1.5 px-1 rounded-md border text-center transition-colors cursor-pointer ${selected
                             ? 'bg-[var(--bg-selected)] border-[#3B82F6] text-[var(--text-primary)]'
@@ -1095,7 +1095,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       <button
                         key={sz}
                         type="button"
-                        data-tooltip={`Set size ${sz} (${formatCompactLength(spec.printWidthInches, unit)} recommended print width)`}
+                        data-tooltip={`Set size ${sz} (${formatLength(spec.chestInches + chestOffsetInches, unit, 1, 1)} × ${formatLength(spec.lengthInches, unit, 1, 1)} shirt · ${formatCompactLength(spec.printWidthInches, unit)} print)`}
                         onClick={() => onChangeGarmentSize(sz)}
                         className={`py-1.5 px-1 rounded-md border text-center transition-colors cursor-pointer ${selected
                             ? 'bg-[var(--bg-selected)] border-[#3B82F6] text-[var(--text-primary)]'
