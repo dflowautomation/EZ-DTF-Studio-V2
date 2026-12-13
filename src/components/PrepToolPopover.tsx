@@ -1008,7 +1008,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       });
       const cutout = await loadExactCanvas(res.imageDataUrl);
       if (controller.signal.aborted) return;
-      onCommitCanvas(cutout, 'AI Background Removed (transparent PNG)', { targetDesignId });
+      const trimmedCutout = autoCropCanvas(cutout, 8);
+      onCommitCanvas(trimmedCutout, 'AI Background Removed (transparent PNG)', { targetDesignId });
       setBgSubMode('menu');
       onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'none' });
     } catch (err) {
@@ -1853,7 +1854,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   data-tooltip="Commit transparent background cutout to artwork"
                   onClick={() => {
                     if (interactive.previewCanvas) {
-                      onCommitCanvas(interactive.previewCanvas, 'Applied Background Remove');
+                      const trimmed = autoCropCanvas(interactive.previewCanvas, 8);
+                      onCommitCanvas(trimmed, 'Applied Background Remove');
                       setBgSubMode('menu');
                       onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'none' });
                     }

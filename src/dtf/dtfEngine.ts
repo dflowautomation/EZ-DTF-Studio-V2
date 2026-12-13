@@ -103,6 +103,43 @@ export function loadCroppedSource(
       }
 
       if (hasTransparency) {
+        let minX = srcW;
+        let minY = srcH;
+        let maxX = -1;
+        let maxY = -1;
+        for (let y = 0; y < srcH; y++) {
+          const row = y * srcW;
+          for (let x = 0; x < srcW; x++) {
+            const a = data[(row + x) * 4 + 3];
+            if (a > 8) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX >= minX && maxY >= minY) {
+          const tx0 = Math.max(0, minX - 2);
+          const ty0 = Math.max(0, minY - 2);
+          const tx1 = Math.min(srcW - 1, maxX + 2);
+          const ty1 = Math.min(srcH - 1, maxY + 2);
+          if (tx0 > 0 || ty0 > 0 || tx1 < srcW - 1 || ty1 < srcH - 1) {
+            const trimW = tx1 - tx0 + 1;
+            const trimH = ty1 - ty0 + 1;
+            const trimmed = createCanvas(trimW, trimH);
+            trimmed
+              .getContext('2d', { willReadFrequently: true })!
+              .drawImage(temp, tx0, ty0, trimW, trimH, 0, 0, trimW, trimH);
+            resolve({
+              canvas: trimmed,
+              width: trimW,
+              height: trimH,
+              aspectRatio: trimW / Math.max(1, trimH),
+            });
+            return;
+          }
+        }
         resolve({
           canvas: temp,
           width: srcW,

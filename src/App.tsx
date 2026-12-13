@@ -937,7 +937,7 @@ export default function App() {
         defaultWidthInches: 10.0,
         notes: 'Custom uploaded artwork prepared for 300 DPI direct-to-film printing.',
         isCustomUpload: true,
-        preserveExactCanvas: analysis.hasTransparency,
+        preserveExactCanvas: false,
       };
 
       setDesigns((prev) => [...prev, newDesign]);
