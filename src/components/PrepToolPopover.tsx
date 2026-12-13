@@ -1068,7 +1068,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       ? SELECTION_OPTIONS.filter((o) => o.id !== 'entire')
       : SELECTION_OPTIONS;
     return (
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="grid grid-cols-2 gap-1.5">
         {list.map((opt) => {
           const Icon = opt.icon;
           const active = interactive.selectionMode === opt.id;
