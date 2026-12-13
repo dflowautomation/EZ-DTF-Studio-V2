@@ -17,6 +17,7 @@ import {
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
+import { MatrixLoadingOverlay } from './MatrixLoadingOverlay';
 import {
   MOCKUP_ZOOM_STEP,
   MockupZoomControls,
@@ -54,6 +55,7 @@ interface MockupMaximizeModalProps {
   whiteTemplate: LoadedApparelTemplate | null;
   blackTemplate: LoadedApparelTemplate | null;
   loadingTemplates: boolean;
+  isRendering?: boolean;
   whiteResult: DtfRenderResult | null;
   blackResult: DtfRenderResult | null;
   settings: HalftoneSettings;
@@ -134,6 +136,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   whiteTemplate,
   blackTemplate,
   loadingTemplates,
+  isRendering = false,
   whiteResult,
   blackResult,
   settings,
@@ -900,12 +903,6 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                   }
                 />
 
-                {loadingTemplates && (
-                  <div className="absolute inset-0 bg-[#101319]/80 rounded-xl flex items-center justify-center text-xs text-neutral-300">
-                    Loading {apparel.label.toLowerCase()} template...
-                  </div>
-                )}
-
                 {/* Vertical Center Snap Alignment Guide */}
                 {snappedCenterX && !loupeActive && (
                   <div
@@ -1044,6 +1041,14 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                   : `${formatPlacementShortSpec(placement, unit)} · ${Math.round(customScale * 100)}% scale`}
               </span>
             </div>
+            <MatrixLoadingOverlay
+              active={Boolean(isRendering || loadingTemplates)}
+              label={
+                loadingTemplates
+                  ? `Loading ${apparel.label.toLowerCase()}...`
+                  : 'Updating design...'
+              }
+            />
           </div>
 
           {/* Right: Artwork Manipulation Sidebar */}

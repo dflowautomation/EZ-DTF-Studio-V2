@@ -1487,7 +1487,13 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
 
       {/* Maximized Interactive Mockup Modal */}
       {maximizedVariation !== null && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm">
+              <MatrixLoadingOverlay active label="Loading mockup..." />
+            </div>
+          }
+        >
           <MockupMaximizeModal
             variation={maximizedVariation}
             onChangeVariation={setMaximizedVariation}
@@ -1495,6 +1501,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
             whiteTemplate={whiteTemplate}
             blackTemplate={blackTemplate}
             loadingTemplates={loadingTemplates}
+            isRendering={isRendering}
             whiteResult={whiteResult}
             blackResult={blackResult}
             settings={settings}
