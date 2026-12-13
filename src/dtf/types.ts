@@ -140,7 +140,7 @@ export interface ManualHalftoneColorRule {
   /** Euclidean RGB color match tolerance (5..110) */
   tolerance: number;
   coverage: ManualHalftoneCoverage;
-  /** Edge fade depth in % of min(w, h) when coverage === 'faded-edges' (4..45) */
+  /** Edge fade depth in % of min(w, h) when coverage === 'faded-edges' (1..40) */
   edgeWidthPct: number;
 }
 
@@ -149,7 +149,7 @@ export interface ManualHalftoneBrushRule {
   kind: 'brush';
   strokes: EraserStroke[];
   coverage: ManualHalftoneCoverage;
-  /** Edge fade depth in % of min(w, h) when coverage === 'faded-edges' (4..45) */
+  /** Edge fade depth in % of min(w, h) when coverage === 'faded-edges' (1..40) */
   edgeWidthPct: number;
 }
 

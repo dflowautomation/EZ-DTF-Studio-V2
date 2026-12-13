@@ -393,7 +393,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       clickPickPurpose: tool === 'add-halftone' ? 'halftone-color' : 'none',
       addHalftoneMode: 'color',
       addHalftoneCoverage: 'entire',
-      addHalftoneEdgeWidthPct: 16,
+      addHalftoneEdgeWidthPct: 5,
       addHalftoneColorRgb: null,
       addHalftoneColorHex: '#000000',
       addHalftoneTolerance: 36,
@@ -2274,8 +2274,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   <input
                     type="range"
                     aria-label="Halftone edge fade depth"
-                    min={4}
-                    max={45}
+                    min={1}
+                    max={40}
                     value={interactive.addHalftoneEdgeWidthPct}
                     onChange={(e) =>
                       onPatchInteractive({ addHalftoneEdgeWidthPct: Number(e.target.value) })

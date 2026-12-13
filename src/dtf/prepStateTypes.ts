@@ -94,7 +94,7 @@ export function createInitialPrepInteractiveState(): PrepInteractiveState {
     clickPickPurpose: 'none',
     addHalftoneMode: 'color',
     addHalftoneCoverage: 'entire',
-    addHalftoneEdgeWidthPct: 16,
+    addHalftoneEdgeWidthPct: 5,
     addHalftoneColorRgb: null,
     addHalftoneColorHex: '#000000',
     addHalftoneTolerance: 36,

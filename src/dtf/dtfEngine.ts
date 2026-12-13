@@ -766,6 +766,64 @@ function rasterizeBrushStrengthMask(
   return strength;
 }
 
+/** Closes 1-2 px interior pinholes/halftone gaps in a binary region mask without growing outer boundaries. */
+function closeSmallMaskHoles(mask: Uint8Array, w: number, h: number): Uint8Array {
+  const total = w * h;
+  const dilated = new Uint8Array(total);
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    const y0 = Math.max(0, y - 1);
+    const y1 = Math.min(h - 1, y + 1);
+    for (let x = 0; x < w; x++) {
+      const idx = row + x;
+      if (mask[idx] === 1) {
+        dilated[idx] = 1;
+        continue;
+      }
+      const x0 = Math.max(0, x - 1);
+      const x1 = Math.min(w - 1, x + 1);
+      let hit = false;
+      for (let ny = y0; ny <= y1 && !hit; ny++) {
+        const nrow = ny * w;
+        for (let nx = x0; nx <= x1; nx++) {
+          if (mask[nrow + nx] === 1) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (hit) dilated[idx] = 1;
+    }
+  }
+
+  const closed = new Uint8Array(total);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    const y0 = Math.max(0, y - 1);
+    const y1 = Math.min(h - 1, y + 1);
+    for (let x = 0; x < w; x++) {
+      const idx = row + x;
+      if (dilated[idx] === 0) continue;
+      const x0 = Math.max(0, x - 1);
+      const x1 = Math.min(w - 1, x + 1);
+      let allSet = true;
+      for (let ny = y0; ny <= y1 && allSet; ny++) {
+        const nrow = ny * w;
+        for (let nx = x0; nx <= x1; nx++) {
+          if (dilated[nrow + nx] === 0) {
+            allSet = false;
+            break;
+          }
+        }
+      }
+      if (allSet) closed[idx] = 1;
+    }
+  }
+
+  return closed;
+}
+
 /**
  * Applies user-authored manual halftone rules (by picked color or brushed region) across
  * all separated layers using the active Right Sidebar Halftone & Ink controls.
@@ -827,14 +885,15 @@ function applyManualHalftoneRulesToLayers(params: {
   const threshShift = (settings.darkThreshold - 58) / 100; // -0.23 .. +0.27
   const openAmount = Math.max(0.12, Math.min(0.82, ventFrac * 1.15 + threshShift * 0.45));
   const entireInkDensity = 1 - openAmount;
-  const fadeExponent = Math.max(0.55, Math.min(2.2, 0.75 + ventFrac * 1.15 + threshShift * 0.6));
+  const edgeMinDensity = Math.max(0.12, Math.min(0.45, 0.36 - ventFrac * 0.35 - threshShift * 0.15));
+  const edgeGamma = Math.max(0.6, Math.min(1.45, 0.8 + ventFrac * 0.5 + threshShift * 0.25));
 
   let maxNeededEdgePx = settings.protectFineEdges ? 4 : 0;
   let needsArtworkEdgeDist = settings.protectFineEdges;
   for (const rule of rules) {
     if (rule.coverage === 'faded-edges') {
       needsArtworkEdgeDist = true;
-      const px = Math.max(4, Math.round((rule.edgeWidthPct / 100) * Math.min(w, h) * 0.5));
+      const px = Math.max(2, Math.round((rule.edgeWidthPct / 100) * Math.min(w, h) * 0.22));
       if (px > maxNeededEdgePx) maxNeededEdgePx = px;
     }
   }
@@ -845,16 +904,16 @@ function applyManualHalftoneRulesToLayers(params: {
   const targetDensity = new Float32Array(totalPixels).fill(2);
 
   for (const rule of rules) {
-    const maxEdgePx = Math.max(4, Math.round((rule.edgeWidthPct / 100) * Math.min(w, h) * 0.5));
+    const maxEdgePx = Math.max(2, Math.round((rule.edgeWidthPct / 100) * Math.min(w, h) * 0.22));
 
     if (rule.kind === 'color') {
       const [tr, tg, tb] = rule.rgb;
       const tol = rule.tolerance;
       const colorMask = new Uint8Array(totalPixels);
       for (let i = 0; i < totalPixels; i++) {
-        if (visA[i] <= 12) continue;
         const o = i * 4;
-        const matchVis = Math.hypot(visR[i] - tr, visG[i] - tg, visB[i] - tb) <= tol;
+        const matchVis =
+          visA[i] > 12 && Math.hypot(visR[i] - tr, visG[i] - tg, visB[i] - tb) <= tol;
         const matchSrc =
           src[o + 3] > 12 && Math.hypot(src[o] - tr, src[o + 1] - tg, src[o + 2] - tb) <= tol;
         if (matchVis || matchSrc) colorMask[i] = 1;
@@ -862,7 +921,7 @@ function applyManualHalftoneRulesToLayers(params: {
 
       if (rule.coverage === 'entire') {
         for (let i = 0; i < totalPixels; i++) {
-          if (colorMask[i] === 0) continue;
+          if (colorMask[i] === 0 || visA[i] <= 12) continue;
           if (settings.protectFineEdges && artworkEdgeDist && artworkEdgeDist[i] < 1.2 && visA[i] > 200) {
             continue;
           }
@@ -871,14 +930,13 @@ function applyManualHalftoneRulesToLayers(params: {
           }
         }
       } else {
-        const dist = computeDistanceField(colorMask, w, h, maxEdgePx);
+        const closedColorMask = closeSmallMaskHoles(colorMask, w, h);
+        const dist = computeDistanceField(closedColorMask, w, h, maxEdgePx);
         for (let i = 0; i < totalPixels; i++) {
-          if (colorMask[i] === 0) continue;
-          const geomFade = Math.min(1, dist[i] / maxEdgePx);
-          const alphaFade = visA[i] / 255;
-          const edgeT = Math.min(geomFade, alphaFade);
-          if (edgeT < 0.985) {
-            const d = 0.06 + 0.9 * Math.pow(edgeT, fadeExponent);
+          if (colorMask[i] === 0 || visA[i] <= 12) continue;
+          const edgeT = Math.min(1, dist[i] / maxEdgePx);
+          if (edgeT < 0.98) {
+            const d = edgeMinDensity + (1 - edgeMinDensity) * Math.pow(edgeT, edgeGamma);
             if (d < targetDensity[i]) targetDensity[i] = d;
           }
         }
@@ -920,8 +978,8 @@ function applyManualHalftoneRulesToLayers(params: {
                 visA[i] / 255
               )
             : Math.min(1, (brushDist ? brushDist[i] : maxEdgePx) / maxEdgePx);
-          if (edgeT < 0.985) {
-            const d = 0.06 + 0.9 * Math.pow(edgeT, fadeExponent);
+          if (edgeT < 0.98) {
+            const d = edgeMinDensity + (1 - edgeMinDensity) * Math.pow(edgeT, edgeGamma);
             if (d < targetDensity[i]) targetDensity[i] = d;
           }
         }
