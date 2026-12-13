@@ -7,6 +7,7 @@ import {
   Maximize2,
   Move,
   RotateCcw,
+  RotateCw,
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -47,6 +48,41 @@ import {
 } from '../dtf/types';
 
 type MockupViewMode = 'both' | 'white' | 'black';
+
+type ActiveCardGesture =
+  | {
+    kind: 'move';
+    startClientX: number;
+    startClientY: number;
+    startOffsetX: number;
+    startOffsetY: number;
+    minOffsetX: number;
+    maxOffsetX: number;
+    minOffsetY: number;
+    maxOffsetY: number;
+    rectW: number;
+    rectH: number;
+  }
+  | {
+    kind: 'resize';
+    centerClientX: number;
+    centerClientY: number;
+    startDist: number;
+    startWidthInches: number;
+    startCustomScale: number;
+    maxWidthInches: number;
+    maxCustomScale: number;
+    usesWidthInches: boolean;
+  }
+  | {
+    kind: 'rotate';
+    centerClientX: number;
+    centerClientY: number;
+    startAngleRad: number;
+    startRotationDeg: number;
+  };
+
+const CARD_SNAP_ANGLES = [-180, -135, -90, -45, 0, 45, 90, 135, 180];
 
 interface MockupPreviewStageProps {
   designName: string;
@@ -112,7 +148,15 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   const blackLoupeRef = useRef<HTMLCanvasElement>(null);
   const whiteScrollRef = useRef<HTMLDivElement>(null);
   const blackScrollRef = useRef<HTMLDivElement>(null);
+  const whiteStageRef = useRef<HTMLDivElement>(null);
+  const blackStageRef = useRef<HTMLDivElement>(null);
   const latestBoundsRef = useRef<RenderedTransferBounds | null>(null);
+  const [boundsByVariation, setBoundsByVariation] = useState<
+    Record<GarmentVariation, RenderedTransferBounds | null>
+  >({
+    white: null,
+    black: null,
+  });
 
   const [zoomByVariation, setZoomByVariation] = useState<Record<GarmentVariation, number>>({
     white: 1,
@@ -136,23 +180,34 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     nx: number;
     ny: number;
   } | null>(null);
-  const [isDraggingTransfer, setIsDraggingTransfer] = useState<boolean>(false);
-  const dragRafRef = useRef<number | null>(null);
-  const pendingOffsetRef = useRef<{ x: number; y: number } | null>(null);
-
-  const dragStateRef = useRef<{
-    dragging: boolean;
-    startClientX: number;
-    startClientY: number;
-    startOffsetX: number;
-    startOffsetY: number;
-    minOffsetX: number;
-    maxOffsetX: number;
-    minOffsetY: number;
-    maxOffsetY: number;
-    rectW: number;
-    rectH: number;
+  const [activeGestureKind, setActiveGestureKind] = useState<ActiveCardGesture['kind'] | null>(
+    null
+  );
+  const [snappedCenterX, setSnappedCenterX] = useState<boolean>(false);
+  const [draftWidthInches, setDraftWidthInches] = useState<number | null>(null);
+  const draftWidthRef = useRef<number | null>(null);
+  const gestureRef = useRef<ActiveCardGesture | null>(null);
+  const gestureRafRef = useRef<number | null>(null);
+  const pendingGestureRef = useRef<{
+    offset?: { x: number; y: number };
+    snappedX?: boolean;
+    widthInches?: number;
+    customScale?: number;
+    rotationDeg?: number;
   } | null>(null);
+
+  const effectiveWidthInches = draftWidthInches ?? widthInches;
+  const effectiveHeightInches =
+    draftWidthInches !== null && widthInches > 0
+      ? draftWidthInches * (heightInches / widthInches)
+      : heightInches;
+
+  useEffect(() => {
+    if (activeGestureKind !== 'resize') {
+      draftWidthRef.current = null;
+      setDraftWidthInches(null);
+    }
+  }, [widthInches, activeGestureKind]);
 
   const activeApparel = useMemo(
     () => APPAREL_CATALOG.find((a) => a.id === apparelId) ?? APPAREL_CATALOG[0],
@@ -187,17 +242,22 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
 
   const setVariationZoom = useCallback(
     (v: GarmentVariation, updater: (prev: number) => number) => {
-      const el = v === 'white' ? whiteScrollRef.current : blackScrollRef.current;
-      if (el && el.scrollWidth > 0 && el.scrollHeight > 0) {
-        pendingScrollCenterRef.current[v] = {
-          rx: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth,
-          ry: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight,
-        };
+      for (const target of ['white', 'black'] as GarmentVariation[]) {
+        const el = target === 'white' ? whiteScrollRef.current : blackScrollRef.current;
+        if (el && el.scrollWidth > 0 && el.scrollHeight > 0) {
+          pendingScrollCenterRef.current[target] = {
+            rx: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth,
+            ry: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight,
+          };
+        }
       }
-      setZoomByVariation((prev) => ({
-        ...prev,
-        [v]: clampMockupZoom(updater(prev[v])),
-      }));
+      setZoomByVariation((prev) => {
+        const nextZoom = clampMockupZoom(updater(prev[v]));
+        return {
+          white: nextZoom,
+          black: nextZoom,
+        };
+      });
     },
     []
   );
@@ -329,15 +389,138 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     };
   }, [activeApparel, placement, onNotify]);
 
+  // Global window pointer listeners for smooth rAF-coalesced move / resize / rotate on mockup cards
   useEffect(() => {
-    return () => {
-      if (dragRafRef.current !== null) {
-        window.cancelAnimationFrame(dragRafRef.current);
-        dragRafRef.current = null;
-      }
-      pendingOffsetRef.current = null;
+    const flushPendingGesture = () => {
+      const pending = pendingGestureRef.current;
+      if (!pending) return;
+      pendingGestureRef.current = null;
+      if (pending.offset !== undefined) setOffset(pending.offset);
+      if (pending.snappedX !== undefined) setSnappedCenterX(pending.snappedX);
+      if (pending.widthInches !== undefined) setDraftWidthInches(pending.widthInches);
+      if (pending.customScale !== undefined) setCustomScale(pending.customScale);
+      if (pending.rotationDeg !== undefined) setExtraRotationDeg(pending.rotationDeg);
     };
-  }, []);
+
+    const scheduleFlush = () => {
+      if (gestureRafRef.current !== null) return;
+      gestureRafRef.current = window.requestAnimationFrame(() => {
+        gestureRafRef.current = null;
+        flushPendingGesture();
+      });
+    };
+
+    const handleWindowPointerMove = (e: PointerEvent) => {
+      const g = gestureRef.current;
+      if (!g) return;
+
+      if (g.kind === 'move') {
+        const zoom = hasZoomCrop && sleeveCloseup && activeZone?.zoomCrop ? activeZone.zoomCrop.zoom : 1;
+        const dx = (e.clientX - g.startClientX) / Math.max(1, g.rectW * zoom);
+        const dy = (e.clientY - g.startClientY) / Math.max(1, g.rectH * zoom);
+
+        let nextX = Math.max(g.minOffsetX, Math.min(g.maxOffsetX, g.startOffsetX + dx));
+        const nextY = Math.max(g.minOffsetY, Math.min(g.maxOffsetY, g.startOffsetY + dy));
+
+        let snapped = false;
+        if (Math.abs(nextX) < 0.012 && g.minOffsetX <= 0 && g.maxOffsetX >= 0) {
+          nextX = 0;
+          snapped = true;
+        }
+        pendingGestureRef.current = {
+          ...(pendingGestureRef.current ?? {}),
+          snappedX: snapped,
+          offset: {
+            x: Math.round(nextX * 1000) / 1000,
+            y: Math.round(nextY * 1000) / 1000,
+          },
+        };
+        scheduleFlush();
+      } else if (g.kind === 'resize') {
+        const currDist = Math.hypot(
+          e.clientX - g.centerClientX,
+          e.clientY - g.centerClientY
+        );
+        const ratio = Math.max(0.2, currDist / Math.max(12, g.startDist));
+
+        if (g.usesWidthInches) {
+          const nextWidth = Math.max(
+            2,
+            Math.min(g.maxWidthInches, Math.round(g.startWidthInches * ratio * 10) / 10)
+          );
+          draftWidthRef.current = nextWidth;
+          pendingGestureRef.current = {
+            ...(pendingGestureRef.current ?? {}),
+            widthInches: nextWidth,
+          };
+          scheduleFlush();
+        } else {
+          const nextScale = Math.max(
+            0.25,
+            Math.min(g.maxCustomScale, Math.round(g.startCustomScale * ratio * 100) / 100)
+          );
+          pendingGestureRef.current = {
+            ...(pendingGestureRef.current ?? {}),
+            customScale: nextScale,
+          };
+          scheduleFlush();
+        }
+      } else if (g.kind === 'rotate') {
+        const currAngleRad = Math.atan2(
+          e.clientY - g.centerClientY,
+          e.clientX - g.centerClientX
+        );
+        const deltaDeg = ((currAngleRad - g.startAngleRad) * 180) / Math.PI;
+        let nextDeg = g.startRotationDeg + deltaDeg;
+        while (nextDeg > 180) nextDeg -= 360;
+        while (nextDeg < -180) nextDeg += 360;
+
+        for (const snap of CARD_SNAP_ANGLES) {
+          if (Math.abs(nextDeg - snap) <= 3.5) {
+            nextDeg = snap;
+            break;
+          }
+        }
+        pendingGestureRef.current = {
+          ...(pendingGestureRef.current ?? {}),
+          rotationDeg: Math.round(nextDeg),
+        };
+        scheduleFlush();
+      }
+    };
+
+    const handleWindowPointerUp = () => {
+      if (gestureRafRef.current !== null) {
+        window.cancelAnimationFrame(gestureRafRef.current);
+        gestureRafRef.current = null;
+      }
+      flushPendingGesture();
+      if (draftWidthRef.current !== null) {
+        const finalWidth = draftWidthRef.current;
+        draftWidthRef.current = null;
+        setDraftWidthInches(null);
+        onChangeWidthInches(finalWidth);
+      }
+      if (!gestureRef.current) return;
+      gestureRef.current = null;
+      setActiveGestureKind(null);
+      setSnappedCenterX(false);
+    };
+
+    window.addEventListener('pointermove', handleWindowPointerMove);
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', handleWindowPointerUp);
+    return () => {
+      if (gestureRafRef.current !== null) {
+        window.cancelAnimationFrame(gestureRafRef.current);
+        gestureRafRef.current = null;
+      }
+      pendingGestureRef.current = null;
+      window.removeEventListener('pointermove', handleWindowPointerMove);
+      window.removeEventListener('pointerup', handleWindowPointerUp);
+      window.removeEventListener('pointercancel', handleWindowPointerUp);
+    };
+  }, [hasZoomCrop, sleeveCloseup, activeZone, onChangeWidthInches]);
 
   // Render White / Light Garment Mockup Canvas
   useEffect(() => {
@@ -351,7 +534,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       swatch: activeLightSwatch,
       transfer: whiteResult?.compositeCanvas ?? null,
       placement,
-      widthInches,
+      widthInches: effectiveWidthInches,
       garmentFit,
       garmentSize,
       offsetXNorm: offset.x,
@@ -363,16 +546,17 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       transferOpacity: transferOpacity / 100,
       fabricBlend,
       sleeveCloseup: hasZoomCrop && sleeveCloseup,
-      fastInteractive: isDraggingTransfer,
+      fastInteractive: activeGestureKind !== null,
     });
     if (nextBounds) latestBoundsRef.current = nextBounds;
+    setBoundsByVariation((prev) => ({ ...prev, white: nextBounds }));
   }, [
     activeApparel,
     whiteTemplate,
     activeLightSwatch,
     whiteResult,
     placement,
-    widthInches,
+    effectiveWidthInches,
     garmentFit,
     garmentSize,
     offset,
@@ -387,7 +571,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     hasZoomCrop,
     viewMode,
     maximizedVariation,
-    isDraggingTransfer,
+    activeGestureKind,
   ]);
 
   // Render Black / Dark Garment Mockup Canvas
@@ -402,7 +586,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       swatch: activeDarkSwatch,
       transfer: blackResult?.compositeCanvas ?? null,
       placement,
-      widthInches,
+      widthInches: effectiveWidthInches,
       garmentFit,
       garmentSize,
       offsetXNorm: offset.x,
@@ -414,16 +598,17 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       transferOpacity: transferOpacity / 100,
       fabricBlend,
       sleeveCloseup: hasZoomCrop && sleeveCloseup,
-      fastInteractive: isDraggingTransfer,
+      fastInteractive: activeGestureKind !== null,
     });
     if (nextBounds) latestBoundsRef.current = nextBounds;
+    setBoundsByVariation((prev) => ({ ...prev, black: nextBounds }));
   }, [
     activeApparel,
     blackTemplate,
     activeDarkSwatch,
     blackResult,
     placement,
-    widthInches,
+    effectiveWidthInches,
     garmentFit,
     garmentSize,
     offset,
@@ -438,7 +623,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     hasZoomCrop,
     viewMode,
     maximizedVariation,
-    isDraggingTransfer,
+    activeGestureKind,
   ]);
 
   // Update 4.5x Fabric + Halftone Magnifier Loupe on hover
@@ -496,14 +681,19 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     flipTransferY,
   ]);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (loupeActive || e.pointerType === 'touch') return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const b = latestBoundsRef.current;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setIsDraggingTransfer(true);
-    dragStateRef.current = {
-      dragging: true,
+  const startMoveGesture = (
+    e: React.PointerEvent,
+    v: GarmentVariation,
+    fromTransformBox = false
+  ) => {
+    const stageEl = v === 'white' ? whiteStageRef.current : blackStageRef.current;
+    if (loupeActive || !stageEl) return;
+    if (e.pointerType === 'touch' && zoomByVariation[v] > 1 && !fromTransformBox) return;
+    e.preventDefault();
+    const rect = stageEl.getBoundingClientRect();
+    const b = boundsByVariation[v] ?? latestBoundsRef.current;
+    gestureRef.current = {
+      kind: 'move',
       startClientX: e.clientX,
       startClientY: e.clientY,
       startOffsetX: b ? b.effectiveOffsetX : offset.x,
@@ -515,52 +705,68 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       rectW: rect.width,
       rectH: rect.height,
     };
+    setActiveGestureKind('move');
   };
 
-  const handlePointerMove = (
+  const startResizeGesture = (e: React.PointerEvent, v: GarmentVariation) => {
+    const stageEl = v === 'white' ? whiteStageRef.current : blackStageRef.current;
+    const b = boundsByVariation[v] ?? latestBoundsRef.current;
+    if (loupeActive || !stageEl || !b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = stageEl.getBoundingClientRect();
+    const centerClientX = rect.left + (b.cx / b.canvasW) * rect.width;
+    const centerClientY = rect.top + (b.cy / b.canvasH) * rect.height;
+    const startDist = Math.max(
+      12,
+      Math.hypot(e.clientX - centerClientX, e.clientY - centerClientY)
+    );
+    gestureRef.current = {
+      kind: 'resize',
+      centerClientX,
+      centerClientY,
+      startDist,
+      startWidthInches: effectiveWidthInches,
+      startCustomScale: customScale,
+      maxWidthInches: Math.max(effectiveWidthInches, b.maxCanvasWidthInches),
+      maxCustomScale: Math.max(customScale, b.maxCanvasCustomScale),
+      usesWidthInches: isFullTorsoPlacement,
+    };
+    setActiveGestureKind('resize');
+  };
+
+  const startRotateGesture = (e: React.PointerEvent, v: GarmentVariation) => {
+    const stageEl = v === 'white' ? whiteStageRef.current : blackStageRef.current;
+    const b = boundsByVariation[v] ?? latestBoundsRef.current;
+    if (loupeActive || !stageEl || !b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = stageEl.getBoundingClientRect();
+    const centerClientX = rect.left + (b.cx / b.canvasW) * rect.width;
+    const centerClientY = rect.top + (b.cy / b.canvasH) * rect.height;
+    const startAngleRad = Math.atan2(
+      e.clientY - centerClientY,
+      e.clientX - centerClientX
+    );
+    gestureRef.current = {
+      kind: 'rotate',
+      centerClientX,
+      centerClientY,
+      startAngleRad,
+      startRotationDeg: extraRotationDeg,
+    };
+    setActiveGestureKind('rotate');
+  };
+
+  const handleStagePointerMove = (
     e: React.PointerEvent<HTMLDivElement>,
     v: GarmentVariation
   ) => {
-    if (loupeActive) {
-      const rect = e.currentTarget.getBoundingClientRect();
-      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-      setHoverInfo({ variation: v, nx, ny });
-    }
-
-    const drag = dragStateRef.current;
-    if (drag?.dragging) {
-      const zoom = hasZoomCrop && sleeveCloseup && activeZone?.zoomCrop ? activeZone.zoomCrop.zoom : 1;
-      const dx = (e.clientX - drag.startClientX) / Math.max(1, drag.rectW * zoom);
-      const dy = (e.clientY - drag.startClientY) / Math.max(1, drag.rectH * zoom);
-      pendingOffsetRef.current = {
-        x: Math.round(Math.max(drag.minOffsetX, Math.min(drag.maxOffsetX, drag.startOffsetX + dx)) * 1000) / 1000,
-        y: Math.round(Math.max(drag.minOffsetY, Math.min(drag.maxOffsetY, drag.startOffsetY + dy)) * 1000) / 1000,
-      };
-      if (dragRafRef.current === null) {
-        dragRafRef.current = window.requestAnimationFrame(() => {
-          dragRafRef.current = null;
-          const next = pendingOffsetRef.current;
-          pendingOffsetRef.current = null;
-          if (next) setOffset(next);
-        });
-      }
-    }
-  };
-
-  const handlePointerUp = () => {
-    if (dragRafRef.current !== null) {
-      window.cancelAnimationFrame(dragRafRef.current);
-      dragRafRef.current = null;
-    }
-    if (pendingOffsetRef.current) {
-      setOffset(pendingOffsetRef.current);
-      pendingOffsetRef.current = null;
-    }
-    if (dragStateRef.current) {
-      dragStateRef.current.dragging = false;
-    }
-    setIsDraggingTransfer(false);
+    if (!loupeActive) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    setHoverInfo({ variation: v, nx, ny });
   };
 
   const downloadCanvasPng = useCallback(
@@ -651,10 +857,21 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     const canvasRef = isWhite ? whiteCanvasRef : blackCanvasRef;
     const loupeRef = isWhite ? whiteLoupeRef : blackLoupeRef;
     const scrollRef = isWhite ? whiteScrollRef : blackScrollRef;
+    const stageRef = isWhite ? whiteStageRef : blackStageRef;
     const activeTemplate = isWhite ? whiteTemplate : blackTemplate;
+    const cardBounds = boundsByVariation[v];
     const isHovered = hoverInfo?.variation === v;
     const cardZoom = zoomByVariation[v];
     const vp = viewportSizeByVar[v];
+    const boxLeftPct = cardBounds ? (cardBounds.cx / cardBounds.canvasW) * 100 : 50;
+    const boxTopPct = cardBounds ? (cardBounds.cy / cardBounds.canvasH) * 100 : 50;
+    const boxWidthPct = cardBounds ? (cardBounds.drawW / cardBounds.canvasW) * 100 : 0;
+    const boxHeightPct = cardBounds ? (cardBounds.drawH / cardBounds.canvasH) * 100 : 0;
+    const maxCustomScale = Math.max(
+      2,
+      cardBounds ? Math.ceil(cardBounds.maxCanvasCustomScale * 100) / 100 : 5,
+      customScale
+    );
     let zoomedStyle: React.CSSProperties | undefined;
     if (activeTemplate && vp.availW > 0 && vp.availH > 0) {
       const ar = activeTemplate.width / Math.max(1, activeTemplate.height);
@@ -707,8 +924,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                       isWhite ? setLightSwatchId(swatch.id) : setDarkSwatchId(swatch.id)
                     }
                     className={`w-6 h-6 rounded-md transition-transform cursor-pointer shrink-0 ${selected
-                        ? 'ring-2 ring-[#3B82F6] ring-offset-2 ring-offset-[var(--bg-card)] scale-105'
-                        : 'border border-neutral-500/45 hover:scale-105'
+                      ? 'ring-2 ring-[#3B82F6] ring-offset-2 ring-offset-[var(--bg-card)] scale-105'
+                      : 'border border-neutral-500/45 hover:scale-105'
                       }`}
                     style={{ backgroundColor: swatch.hex }}
                   />
@@ -727,11 +944,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
 
         {/* Interactive Studio Garment Canvas */}
         <div
-          className={`relative overflow-hidden bg-[var(--bg-canvas-well)] ${
-            viewMode === 'both'
+          className={`relative overflow-hidden bg-[var(--bg-canvas-well)] ${viewMode === 'both'
               ? 'h-[min(360px,54dvh)] sm:h-[min(460px,60dvh)] lg:h-[min(540px,64dvh)] xl:h-[min(600px,68dvh)]'
               : 'h-[min(400px,58dvh)] sm:h-[min(540px,64dvh)] lg:h-[min(640px,68dvh)] xl:h-[min(700px,72dvh)]'
-          }`}
+            }`}
         >
           <MockupZoomControls
             zoom={cardZoom}
@@ -755,19 +971,21 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
 
           <div
             ref={scrollRef}
-            className="w-full h-full overflow-auto flex pt-12 pb-3 px-3 sm:pt-14 sm:pb-4 sm:px-4"
+            className="w-full h-full overflow-auto flex pt-12 pb-6 px-3 sm:pt-14 sm:pb-7 sm:px-4"
           >
             <div
-              onPointerDown={handlePointerDown}
-              onPointerMove={(e) => handlePointerMove(e, v)}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
+              ref={stageRef}
+              onPointerDown={(e) => startMoveGesture(e, v)}
+              onPointerMove={(e) => handleStagePointerMove(e, v)}
               onPointerLeave={() => {
-                if (!dragStateRef.current?.dragging) {
-                  setHoverInfo((prev) => (prev?.variation === v ? null : prev));
-                }
+                setHoverInfo((prev) => (prev?.variation === v ? null : prev));
               }}
-              className={`relative m-auto inline-block select-none overflow-hidden rounded-lg shrink-0 ${loupeActive ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'
+              className={`relative m-auto inline-block select-none rounded-lg shrink-0 ${cardZoom > 1 ? '' : 'touch-none'
+                } ${loupeActive
+                  ? 'cursor-none'
+                  : activeGestureKind === 'move'
+                    ? 'cursor-grabbing'
+                    : 'cursor-grab'
                 }`}
             >
               <canvas
@@ -777,56 +995,158 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                   zoomedStyle
                     ? 'block rounded-lg'
                     : `block w-auto h-auto max-w-full object-contain rounded-lg ${viewMode === 'both'
-                        ? 'max-h-[520px] xl:max-h-[580px]'
-                        : 'max-h-[640px] xl:max-h-[700px]'
-                      }`
+                      ? 'max-h-[520px] xl:max-h-[580px]'
+                      : 'max-h-[640px] xl:max-h-[700px]'
+                    }`
                 }
               />
 
-            {loadingTemplates && (
-              <div className="absolute inset-0 bg-[#101319]/80 flex items-center justify-center text-xs text-neutral-300">
-                Loading {activeApparel.label.toLowerCase()} template...
-              </div>
-            )}
-
-            {!loadingTemplates && templateError && !activeTemplate && (
-              <div className="absolute inset-0 bg-[#101319]/90 p-4 flex items-center justify-center text-center text-xs text-red-300">
-                {templateError}
-              </div>
-            )}
-
-            {/* 4.5x Live Fabric + Halftone Magnifier Loupe */}
-            {loupeActive && isHovered && hoverInfo && !loadingTemplates && (
-              <div
-                className="absolute pointer-events-none rounded-full border-2 border-[#3B82F6] shadow-2xl overflow-hidden bg-[#101319]"
-                style={{
-                  width: 188,
-                  height: 188,
-                  left: `calc(${hoverInfo.nx * 100}% - 94px)`,
-                  top: `calc(${hoverInfo.ny * 100}% - 94px)`,
-                }}
-              >
-                <canvas
-                  ref={loupeRef}
-                  className="w-full h-full block"
-                  style={{ imageRendering: 'pixelated' }}
-                />
-                <div className="absolute inset-x-0 bottom-2 text-center">
-                  <span className="bg-black/80 text-white text-[10px] font-mono-tabular px-2 py-0.5 rounded">
-                    4.5× · {settings.lpi} LPI · {transferOpacity}%
-                  </span>
+              {loadingTemplates && (
+                <div className="absolute inset-0 bg-[#101319]/80 rounded-lg flex items-center justify-center text-xs text-neutral-300">
+                  Loading {activeApparel.label.toLowerCase()} template...
                 </div>
-              </div>
-            )}
+              )}
+
+              {!loadingTemplates && templateError && !activeTemplate && (
+                <div className="absolute inset-0 bg-[#101319]/90 rounded-lg p-4 flex items-center justify-center text-center text-xs text-red-300">
+                  {templateError}
+                </div>
+              )}
+
+              {/* Vertical Center Snap Alignment Guide */}
+              {snappedCenterX && !loupeActive && (
+                <div
+                  className="pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[1.5px] bg-[#3B82F6]/80"
+                  style={{ boxShadow: '0 0 8px rgba(59, 130, 246, 0.7)' }}
+                />
+              )}
+
+              {/* Interactive Artwork Transform Boundary (Move + 4 Corner Resize + Top Rotate) */}
+              {!loupeActive && !loadingTemplates && cardBounds && cardBounds.drawW > 0 && (
+                <div
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    startMoveGesture(e, v, true);
+                  }}
+                  className="absolute touch-none border-2 border-[#3B82F6] bg-[#3B82F6]/[0.04] hover:bg-[#3B82F6]/[0.08] transition-colors cursor-move"
+                  style={{
+                    left: `${boxLeftPct}%`,
+                    top: `${boxTopPct}%`,
+                    width: `${boxWidthPct}%`,
+                    height: `${boxHeightPct}%`,
+                    transform: `translate(-50%, -50%) rotate(${cardBounds.rotationDeg}deg)`,
+                  }}
+                >
+                  {/* Top Rotation Stem & Handle */}
+                  <div className="absolute left-1/2 -top-8 -translate-x-1/2 flex flex-col items-center">
+                    <button
+                      type="button"
+                      aria-label="Rotate artwork"
+                      data-tooltip="Drag to rotate artwork angle (snaps every 45°). Use Left/Right arrows for 5° steps."
+                      onPointerDown={(e) => startRotateGesture(e, v)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                          e.preventDefault();
+                          const step = e.key === 'ArrowRight' ? 5 : -5;
+                          let next = extraRotationDeg + step;
+                          while (next > 180) next -= 360;
+                          while (next < -180) next += 360;
+                          setExtraRotationDeg(next);
+                        }
+                      }}
+                      className="w-5 h-5 rounded-full bg-white border-2 border-[#2563EB] text-[#2563EB] shadow-md flex items-center justify-center hover:scale-110 transition-transform cursor-grab active:cursor-grabbing"
+                    >
+                      <RotateCw className="w-2.5 h-2.5" />
+                    </button>
+                    <div className="w-[1.5px] h-2.5 bg-[#3B82F6]" />
+                  </div>
+
+                  {/* 4 Corner Proportional Resize Handles */}
+                  {(
+                    [
+                      { id: 'nw', pos: '-top-2 -left-2', cursor: 'cursor-nwse-resize' },
+                      { id: 'ne', pos: '-top-2 -right-2', cursor: 'cursor-nesw-resize' },
+                      { id: 'sw', pos: '-bottom-2 -left-2', cursor: 'cursor-nesw-resize' },
+                      { id: 'se', pos: '-bottom-2 -right-2', cursor: 'cursor-nwse-resize' },
+                    ] as const
+                  ).map((corner) => (
+                    <button
+                      key={corner.id}
+                      type="button"
+                      aria-label={`Resize artwork from ${corner.id} corner`}
+                      data-tooltip="Drag corner handle to resize artwork proportionally, or use Arrow keys"
+                      onPointerDown={(e) => startResizeGesture(e, v)}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === 'ArrowUp' ||
+                          e.key === 'ArrowRight' ||
+                          e.key === 'ArrowDown' ||
+                          e.key === 'ArrowLeft'
+                        ) {
+                          e.preventDefault();
+                          const grow = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1;
+                          if (isFullTorsoPlacement) {
+                            onChangeWidthInches(
+                              Math.max(2, Number((effectiveWidthInches + grow * 0.25).toFixed(2)))
+                            );
+                          } else {
+                            setCustomScale(
+                              Math.max(
+                                0.25,
+                                Math.min(maxCustomScale, Number((customScale + grow * 0.05).toFixed(2)))
+                              )
+                            );
+                          }
+                        }
+                      }}
+                      className={`absolute ${corner.pos} ${corner.cursor} w-4 h-4 rounded-sm bg-white border-2 border-[#2563EB] shadow-md hover:scale-125 transition-transform`}
+                    />
+                  ))}
+
+                  {/* Live Readout Badge Below Artwork */}
+                  <div className="pointer-events-none absolute left-1/2 -bottom-6 -translate-x-1/2 whitespace-nowrap">
+                    <span className="px-1.5 py-0.5 rounded bg-[#0F172A]/90 border border-[#3B82F6]/60 text-[10px] font-mono-tabular text-white shadow">
+                      {isFullTorsoPlacement
+                        ? formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)
+                        : `${Math.round(customScale * 100)}%`}
+                      {extraRotationDeg !== 0 ? ` · ${extraRotationDeg}°` : ''}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* 4.5x Live Fabric + Halftone Magnifier Loupe */}
+              {loupeActive && isHovered && hoverInfo && !loadingTemplates && (
+                <div
+                  className="absolute pointer-events-none rounded-full border-2 border-[#3B82F6] shadow-2xl overflow-hidden bg-[#101319]"
+                  style={{
+                    width: 188,
+                    height: 188,
+                    left: `calc(${hoverInfo.nx * 100}% - 94px)`,
+                    top: `calc(${hoverInfo.ny * 100}% - 94px)`,
+                  }}
+                >
+                  <canvas
+                    ref={loupeRef}
+                    className="w-full h-full block"
+                    style={{ imageRendering: 'pixelated' }}
+                  />
+                  <div className="absolute inset-x-0 bottom-2 text-center">
+                    <span className="bg-black/80 text-white text-[10px] font-mono-tabular px-2 py-0.5 rounded">
+                      4.5× · {settings.lpi} LPI · {transferOpacity}%
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </div>
 
         {/* Card Footer: Placement Info + Save Mockup */}
         <div className="px-3 sm:px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div className="text-[11px] font-mono-tabular text-[var(--text-muted)] min-w-0 flex-1 truncate">
             {placement === 'full-front' || placement === 'full-back' || placement === 'oversized'
-              ? `${PLACEMENT_META[placement].label} (${formatDims(widthInches, heightInches, unit, 1, 1)})`
+              ? `${PLACEMENT_META[placement].label} (${formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)})`
               : formatPlacementShortSpec(placement, unit)}
             {activeApparel.supportsSizing && effectiveChestInches
               ? ` · ${garmentSize} ${fitLabel} (${formatLength(effectiveChestInches, unit, 1, 1)} chest)`
@@ -889,8 +1209,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                   data-tooltip={`Preview artwork on a ${item.label.toLowerCase()} template`}
                   onClick={() => handleSelectApparel(item.id)}
                   className={`px-1.5 sm:px-2.5 py-1.5 sm:py-1 rounded text-[11px] sm:text-xs text-center transition-colors truncate sm:whitespace-nowrap sm:shrink-0 cursor-pointer ${selected
-                      ? 'bg-[#2563EB] text-white font-medium'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[#2563EB] text-white font-medium'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                 >
                   {item.label}
@@ -931,8 +1251,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                 data-tooltip={mode.tip}
                 onClick={() => setViewMode(mode.id)}
                 className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${viewMode === mode.id
-                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
               >
                 <span className="sm:hidden">{mode.shortLabel}</span>
@@ -950,8 +1270,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                 : 'Show size, opacity, fabric fold, loupe, and proof export options'
             }
             className={`lg:hidden px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${showMobileOptions
-                ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              ? 'bg-[#2563EB] border-[#2563EB] text-white'
+              : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -985,8 +1305,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                   data-tooltip={`Position transfer on ${meta.label.toLowerCase()} zone`}
                   onClick={() => handleSelectPlacement(pId)}
                   className={`px-2 sm:px-2.5 py-1 rounded text-[11px] sm:text-xs transition-colors whitespace-nowrap cursor-pointer ${active
-                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                 >
                   {meta.label}
@@ -1005,8 +1325,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
               }
               onClick={() => setSleeveCloseup((v) => !v)}
               className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${sleeveCloseup
-                  ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                  : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
             >
               <Focus className="w-3.5 h-3.5" />
@@ -1037,8 +1357,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
             }
             onClick={() => setLoupeActive((v) => !v)}
             className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${loupeActive
-                ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              ? 'bg-[#2563EB] border-[#2563EB] text-white'
+              : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
           >
             <Search className="w-3.5 h-3.5" />
@@ -1081,8 +1401,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                     }
                     onClick={() => onChangeGarmentFit(fit)}
                     className={`px-2 py-0.5 rounded text-[11px] transition-colors whitespace-nowrap cursor-pointer ${garmentFit === fit
-                        ? 'bg-[#2563EB] text-white font-medium'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      ? 'bg-[#2563EB] text-white font-medium'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                       }`}
                   >
                     {fit === 'standard' ? 'Standard' : 'Oversized'}
@@ -1151,8 +1471,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 sm:p-4 lg:p-5 pb-6">
         <div
           className={`mx-auto ${viewMode === 'both'
-              ? 'grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4 lg:gap-5 max-w-[1320px]'
-              : 'max-w-[680px]'
+            ? 'grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4 lg:gap-5 max-w-[1320px]'
+            : 'max-w-[680px]'
             }`}
         >
           {(viewMode === 'both' || viewMode === 'white') && renderGarmentCard('white')}
