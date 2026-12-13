@@ -194,6 +194,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   const [snappedCenterX, setSnappedCenterX] = useState<boolean>(false);
   const [hoverPos, setHoverPos] = useState<{ nx: number; ny: number } | null>(null);
   const [modalZoom, setModalZoom] = useState<number>(1);
+  const [draftWidthInches, setDraftWidthInches] = useState<number | null>(null);
   const [viewportSize, setViewportSize] = useState<{ availW: number; availH: number }>({
     availW: 0,
     availH: 0,
@@ -206,6 +207,28 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   const dialogRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<ActiveGesture | null>(null);
   const pendingScrollCenterRef = useRef<{ rx: number; ry: number } | null>(null);
+  const draftWidthRef = useRef<number | null>(null);
+  const gestureRafRef = useRef<number | null>(null);
+  const pendingGestureRef = useRef<{
+    offset?: { x: number; y: number };
+    snappedX?: boolean;
+    widthInches?: number;
+    customScale?: number;
+    rotationDeg?: number;
+  } | null>(null);
+
+  const effectiveWidthInches = draftWidthInches ?? widthInches;
+  const effectiveHeightInches =
+    draftWidthInches !== null && widthInches > 0
+      ? draftWidthInches * (heightInches / widthInches)
+      : heightInches;
+
+  useEffect(() => {
+    if (activeGestureKind !== 'resize') {
+      draftWidthRef.current = null;
+      setDraftWidthInches(null);
+    }
+  }, [widthInches, activeGestureKind]);
 
   const updateModalZoom = useCallback((updater: (prev: number) => number) => {
     const el = scrollContainerRef.current;
@@ -338,7 +361,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       swatch: activeSwatch,
       transfer: activeResult?.compositeCanvas ?? null,
       placement,
-      widthInches,
+      widthInches: effectiveWidthInches,
       garmentFit,
       garmentSize,
       offsetXNorm: offset.x,
@@ -350,6 +373,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       transferOpacity: transferOpacity / 100,
       fabricBlend,
       sleeveCloseup: hasZoomCrop && sleeveCloseup,
+      fastInteractive: activeGestureKind !== null,
     });
     setBounds(nextBounds);
   }, [
@@ -359,7 +383,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
     activeSwatch,
     activeResult,
     placement,
-    widthInches,
+    effectiveWidthInches,
     garmentFit,
     garmentSize,
     offset,
@@ -372,6 +396,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
     fabricBlend,
     sleeveCloseup,
     hasZoomCrop,
+    activeGestureKind,
   ]);
 
   // Update 4.5x Fabric Loupe inside modal
@@ -414,8 +439,27 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
     variation,
   ]);
 
-  // Global window pointer listeners for smooth drag / resize / rotate even if pointer exits handle
+  // Global window pointer listeners for smooth rAF-coalesced drag / resize / rotate even if pointer exits handle
   useEffect(() => {
+    const flushPendingGesture = () => {
+      const pending = pendingGestureRef.current;
+      if (!pending) return;
+      pendingGestureRef.current = null;
+      if (pending.offset !== undefined) onChangeOffset(pending.offset);
+      if (pending.snappedX !== undefined) setSnappedCenterX(pending.snappedX);
+      if (pending.widthInches !== undefined) setDraftWidthInches(pending.widthInches);
+      if (pending.customScale !== undefined) onChangeCustomScale(pending.customScale);
+      if (pending.rotationDeg !== undefined) onChangeExtraRotationDeg(pending.rotationDeg);
+    };
+
+    const scheduleFlush = () => {
+      if (gestureRafRef.current !== null) return;
+      gestureRafRef.current = window.requestAnimationFrame(() => {
+        gestureRafRef.current = null;
+        flushPendingGesture();
+      });
+    };
+
     const handleWindowPointerMove = (e: PointerEvent) => {
       const g = gestureRef.current;
       if (!g) return;
@@ -428,16 +472,20 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
         let nextX = Math.max(g.minOffsetX, Math.min(g.maxOffsetX, g.startOffsetX + dx));
         const nextY = Math.max(g.minOffsetY, Math.min(g.maxOffsetY, g.startOffsetY + dy));
 
+        let snapped = false;
         if (Math.abs(nextX) < 0.012 && g.minOffsetX <= 0 && g.maxOffsetX >= 0) {
           nextX = 0;
-          setSnappedCenterX(true);
-        } else {
-          setSnappedCenterX(false);
+          snapped = true;
         }
-        onChangeOffset({
-          x: Math.round(nextX * 1000) / 1000,
-          y: Math.round(nextY * 1000) / 1000,
-        });
+        pendingGestureRef.current = {
+          ...(pendingGestureRef.current ?? {}),
+          snappedX: snapped,
+          offset: {
+            x: Math.round(nextX * 1000) / 1000,
+            y: Math.round(nextY * 1000) / 1000,
+          },
+        };
+        scheduleFlush();
       } else if (g.kind === 'resize') {
         const currDist = Math.hypot(
           e.clientX - g.centerClientX,
@@ -450,13 +498,22 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
             2,
             Math.min(g.maxWidthInches, Math.round(g.startWidthInches * ratio * 10) / 10)
           );
-          onChangeWidthInches(nextWidth);
+          draftWidthRef.current = nextWidth;
+          pendingGestureRef.current = {
+            ...(pendingGestureRef.current ?? {}),
+            widthInches: nextWidth,
+          };
+          scheduleFlush();
         } else {
           const nextScale = Math.max(
             0.25,
             Math.min(g.maxCustomScale, Math.round(g.startCustomScale * ratio * 100) / 100)
           );
-          onChangeCustomScale(nextScale);
+          pendingGestureRef.current = {
+            ...(pendingGestureRef.current ?? {}),
+            customScale: nextScale,
+          };
+          scheduleFlush();
         }
       } else if (g.kind === 'rotate') {
         const currAngleRad = Math.atan2(
@@ -474,11 +531,26 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
             break;
           }
         }
-        onChangeExtraRotationDeg(Math.round(nextDeg));
+        pendingGestureRef.current = {
+          ...(pendingGestureRef.current ?? {}),
+          rotationDeg: Math.round(nextDeg),
+        };
+        scheduleFlush();
       }
     };
 
     const handleWindowPointerUp = () => {
+      if (gestureRafRef.current !== null) {
+        window.cancelAnimationFrame(gestureRafRef.current);
+        gestureRafRef.current = null;
+      }
+      flushPendingGesture();
+      if (draftWidthRef.current !== null) {
+        const finalWidth = draftWidthRef.current;
+        draftWidthRef.current = null;
+        setDraftWidthInches(null);
+        onChangeWidthInches(finalWidth);
+      }
       if (!gestureRef.current) return;
       gestureRef.current = null;
       setActiveGestureKind(null);
@@ -489,6 +561,11 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
     window.addEventListener('pointerup', handleWindowPointerUp);
     window.addEventListener('pointercancel', handleWindowPointerUp);
     return () => {
+      if (gestureRafRef.current !== null) {
+        window.cancelAnimationFrame(gestureRafRef.current);
+        gestureRafRef.current = null;
+      }
+      pendingGestureRef.current = null;
       window.removeEventListener('pointermove', handleWindowPointerMove);
       window.removeEventListener('pointerup', handleWindowPointerUp);
       window.removeEventListener('pointercancel', handleWindowPointerUp);
@@ -542,9 +619,9 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       centerClientX,
       centerClientY,
       startDist,
-      startWidthInches: widthInches,
+      startWidthInches: effectiveWidthInches,
       startCustomScale: customScale,
-      maxWidthInches: Math.max(widthInches, bounds ? bounds.maxCanvasWidthInches : 120),
+      maxWidthInches: Math.max(effectiveWidthInches, bounds ? bounds.maxCanvasWidthInches : 120),
       maxCustomScale: Math.max(customScale, bounds ? bounds.maxCanvasCustomScale : 5),
       usesWidthInches: isFullTorsoPlacement,
     };
@@ -573,6 +650,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   };
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!loupeActive) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
     const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
@@ -597,7 +675,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
     : 48;
   const sliderMaxWidthInches = Math.max(
     Math.ceil(canvasMaxWidthInches),
-    Math.ceil(widthInches),
+    Math.ceil(effectiveWidthInches),
     24
   );
   const maxCustomScale = Math.max(
@@ -910,7 +988,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                     <div className="pointer-events-none absolute left-1/2 -bottom-7 -translate-x-1/2 whitespace-nowrap">
                       <span className="px-2 py-0.5 rounded bg-[#0F172A]/90 border border-[#3B82F6]/60 text-[10px] font-mono-tabular text-white shadow">
                         {isFullTorsoPlacement
-                          ? formatDims(widthInches, heightInches, unit, 1, 1)
+                          ? formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)
                           : `${Math.round(customScale * 100)}%`}
                         {extraRotationDeg !== 0 ? ` · ${extraRotationDeg}°` : ''}
                       </span>
@@ -953,7 +1031,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
               </span>
               <span className="font-mono-tabular">
                 {isFullTorsoPlacement
-                  ? `${PLACEMENT_META[placement].label} · ${formatDims(widthInches, heightInches, unit, 1, 1)} @ 300 DPI`
+                  ? `${PLACEMENT_META[placement].label} · ${formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)} @ 300 DPI`
                   : `${formatPlacementShortSpec(placement, unit)} · ${Math.round(customScale * 100)}% scale`}
               </span>
             </div>
@@ -974,7 +1052,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                   </h3>
                   <span className="text-xs font-mono-tabular font-medium text-[var(--text-primary)]">
                     {isFullTorsoPlacement
-                      ? formatLength(widthInches, unit, 1, 1)
+                      ? formatLength(effectiveWidthInches, unit, 1, 1)
                       : `${Math.round(customScale * 100)}%`}
                   </span>
                 </div>
@@ -999,7 +1077,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                         min={2}
                         max={sliderMaxWidthInches}
                         step={0.1}
-                        value={widthInches}
+                        value={effectiveWidthInches}
                         onChange={(e) => onChangeWidthInches(Number(e.target.value))}
                         className="flex-1 studio-slider"
                       />
@@ -1018,7 +1096,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                     <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[var(--text-muted)]">
                       <span>{formatLength(2, unit, 0, 0)}</span>
                       <span className="text-[var(--text-secondary)]">
-                        {formatDims(widthInches, heightInches, unit, 1, 1)}
+                        {formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)}
                       </span>
                       <span>{formatLength(sliderMaxWidthInches, unit, 0, 0)}</span>
                     </div>

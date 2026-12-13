@@ -136,6 +136,9 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     nx: number;
     ny: number;
   } | null>(null);
+  const [isDraggingTransfer, setIsDraggingTransfer] = useState<boolean>(false);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingOffsetRef = useRef<{ x: number; y: number } | null>(null);
 
   const dragStateRef = useRef<{
     dragging: boolean;
@@ -326,8 +329,19 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     };
   }, [activeApparel, placement, onNotify]);
 
+  useEffect(() => {
+    return () => {
+      if (dragRafRef.current !== null) {
+        window.cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      pendingOffsetRef.current = null;
+    };
+  }, []);
+
   // Render White / Light Garment Mockup Canvas
   useEffect(() => {
+    if (maximizedVariation) return;
     if (!whiteTemplate || !whiteCanvasRef.current) return;
     const nextBounds = renderApparelMockupCanvas({
       target: whiteCanvasRef.current,
@@ -349,6 +363,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       transferOpacity: transferOpacity / 100,
       fabricBlend,
       sleeveCloseup: hasZoomCrop && sleeveCloseup,
+      fastInteractive: isDraggingTransfer,
     });
     if (nextBounds) latestBoundsRef.current = nextBounds;
   }, [
@@ -371,10 +386,13 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     sleeveCloseup,
     hasZoomCrop,
     viewMode,
+    maximizedVariation,
+    isDraggingTransfer,
   ]);
 
   // Render Black / Dark Garment Mockup Canvas
   useEffect(() => {
+    if (maximizedVariation) return;
     if (!blackTemplate || !blackCanvasRef.current) return;
     const nextBounds = renderApparelMockupCanvas({
       target: blackCanvasRef.current,
@@ -396,6 +414,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       transferOpacity: transferOpacity / 100,
       fabricBlend,
       sleeveCloseup: hasZoomCrop && sleeveCloseup,
+      fastInteractive: isDraggingTransfer,
     });
     if (nextBounds) latestBoundsRef.current = nextBounds;
   }, [
@@ -418,6 +437,8 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     sleeveCloseup,
     hasZoomCrop,
     viewMode,
+    maximizedVariation,
+    isDraggingTransfer,
   ]);
 
   // Update 4.5x Fabric + Halftone Magnifier Loupe on hover
@@ -480,6 +501,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const b = latestBoundsRef.current;
     e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDraggingTransfer(true);
     dragStateRef.current = {
       dragging: true,
       startClientX: e.clientX,
@@ -499,27 +521,46 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     e: React.PointerEvent<HTMLDivElement>,
     v: GarmentVariation
   ) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-    setHoverInfo({ variation: v, nx, ny });
+    if (loupeActive) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      setHoverInfo({ variation: v, nx, ny });
+    }
 
     const drag = dragStateRef.current;
     if (drag?.dragging) {
       const zoom = hasZoomCrop && sleeveCloseup && activeZone?.zoomCrop ? activeZone.zoomCrop.zoom : 1;
       const dx = (e.clientX - drag.startClientX) / Math.max(1, drag.rectW * zoom);
       const dy = (e.clientY - drag.startClientY) / Math.max(1, drag.rectH * zoom);
-      setOffset({
+      pendingOffsetRef.current = {
         x: Math.round(Math.max(drag.minOffsetX, Math.min(drag.maxOffsetX, drag.startOffsetX + dx)) * 1000) / 1000,
         y: Math.round(Math.max(drag.minOffsetY, Math.min(drag.maxOffsetY, drag.startOffsetY + dy)) * 1000) / 1000,
-      });
+      };
+      if (dragRafRef.current === null) {
+        dragRafRef.current = window.requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          const next = pendingOffsetRef.current;
+          pendingOffsetRef.current = null;
+          if (next) setOffset(next);
+        });
+      }
     }
   };
 
   const handlePointerUp = () => {
+    if (dragRafRef.current !== null) {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    if (pendingOffsetRef.current) {
+      setOffset(pendingOffsetRef.current);
+      pendingOffsetRef.current = null;
+    }
     if (dragStateRef.current) {
       dragStateRef.current.dragging = false;
     }
+    setIsDraggingTransfer(false);
   };
 
   const downloadCanvasPng = useCallback(
@@ -722,8 +763,9 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
               onPointerLeave={() => {
-                handlePointerUp();
-                setHoverInfo((prev) => (prev?.variation === v ? null : prev));
+                if (!dragStateRef.current?.dragging) {
+                  setHoverInfo((prev) => (prev?.variation === v ? null : prev));
+                }
               }}
               className={`relative m-auto inline-block select-none overflow-hidden rounded-lg shrink-0 ${loupeActive ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'
                 }`}

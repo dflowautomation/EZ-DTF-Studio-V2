@@ -206,6 +206,20 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const macroLoupeCanvasRef = useRef<HTMLCanvasElement>(null);
   const artFrameRef = useRef<HTMLDivElement>(null);
   const compareContainerRef = useRef<HTMLDivElement>(null);
+  const studioViewportRef = useRef<HTMLDivElement>(null);
+  const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isPanDragging, setIsPanDragging] = useState<boolean>(false);
+  const panDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startScrollLeft: number;
+    startScrollTop: number;
+    startPanX: number;
+    startPanY: number;
+    canScrollX: boolean;
+    canScrollY: boolean;
+  } | null>(null);
   const draggingCompareRef = useRef<boolean>(false);
   const pendingMovePatchRef = useRef<Partial<PrepInteractiveState> | null>(null);
   const moveRafRef = useRef<number | null>(null);
@@ -230,6 +244,28 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       pendingMovePatchRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    setPanOffset({ x: 0, y: 0 });
+    panDragRef.current = null;
+    setIsPanDragging(false);
+  }, [zoom, designName, workspaceTab]);
+
+  useEffect(() => {
+    if (!isPanDragging) return;
+    const stopDrag = () => {
+      panDragRef.current = null;
+      setIsPanDragging(false);
+    };
+    window.addEventListener('pointerup', stopDrag);
+    window.addEventListener('pointercancel', stopDrag);
+    window.addEventListener('blur', stopDrag);
+    return () => {
+      window.removeEventListener('pointerup', stopDrag);
+      window.removeEventListener('pointercancel', stopDrag);
+      window.removeEventListener('blur', stopDrag);
+    };
+  }, [isPanDragging]);
 
   useEffect(() => {
     if (beforeAfterCompare) {
@@ -865,8 +901,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 data-tooltip={m.tip}
                 onClick={() => onChangeSurfaceMode(m.id)}
                 className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${compareSurface === m.id
-                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
               >
                 {m.label}
@@ -999,8 +1035,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 data-tooltip="Inspect halftone dots prepared for white shirts"
                 onClick={() => setLoupeVariation('white')}
                 className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${loupeVariation === 'white'
-                    ? 'bg-[#2563EB] text-white font-medium'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[#2563EB] text-white font-medium'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
               >
                 White Shirt
@@ -1010,8 +1046,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 data-tooltip="Inspect halftone dots prepared for black shirts"
                 onClick={() => setLoupeVariation('black')}
                 className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${loupeVariation === 'black'
-                    ? 'bg-[#2563EB] text-white font-medium'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[#2563EB] text-white font-medium'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
               >
                 Black Shirt
@@ -1024,8 +1060,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 data-tooltip="Show dots over simulated shirt fabric"
                 onClick={() => setLoupeSurface('garment')}
                 className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${loupeSurface === 'garment'
-                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
               >
                 Fabric
@@ -1035,8 +1071,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 data-tooltip="Show dots over a transparency checkerboard grid"
                 onClick={() => setLoupeSurface('transparency')}
                 className={`px-2.5 py-1 rounded text-xs cursor-pointer whitespace-nowrap ${loupeSurface === 'transparency'
-                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
               >
                 Transparency
@@ -1051,8 +1087,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                   data-tooltip={`Magnify inspected region to ${z}× zoom`}
                   onClick={() => setLoupeZoom(z)}
                   className={`px-2 py-1 rounded text-xs font-mono-tabular cursor-pointer ${loupeZoom === z
-                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                 >
                   {z}×
@@ -1189,7 +1225,93 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             ? prepInteractive.activeTool === 'move-element' && prepInteractive.selectionRegion
               ? 'cursor-move'
               : 'cursor-crosshair'
-            : 'cursor-default';
+            : isPanDragging
+              ? 'cursor-grabbing'
+              : 'cursor-grab';
+
+  const endViewportPanDrag = (e?: React.PointerEvent<HTMLDivElement>) => {
+    const activeDrag = panDragRef.current;
+    if (e && activeDrag && activeDrag.pointerId === e.pointerId) {
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore if capture already released
+      }
+    }
+    if (activeDrag) {
+      panDragRef.current = null;
+      setIsPanDragging(false);
+    }
+  };
+
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button, input, textarea, select, [role="slider"]')) {
+      return;
+    }
+    if (
+      (hasActiveCanvasPointerTool || showSplitCompare) &&
+      artFrameRef.current &&
+      targetEl &&
+      artFrameRef.current.contains(targetEl)
+    ) {
+      return;
+    }
+    const el = studioViewportRef.current;
+    if (!el) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if pointer capture unavailable
+    }
+    panDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startScrollLeft: el.scrollLeft,
+      startScrollTop: el.scrollTop,
+      startPanX: panOffset.x,
+      startPanY: panOffset.y,
+      canScrollX: el.scrollWidth > el.clientWidth + 1,
+      canScrollY: el.scrollHeight > el.clientHeight + 1,
+    };
+    setIsPanDragging(true);
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = panDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if ((e.buttons & 1) === 0) {
+      endViewportPanDrag(e);
+      return;
+    }
+    const el = studioViewportRef.current;
+    if (!el) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (drag.canScrollX) {
+      el.scrollLeft = drag.startScrollLeft - dx;
+    }
+    if (drag.canScrollY) {
+      el.scrollTop = drag.startScrollTop - dy;
+    }
+    if (!drag.canScrollX || !drag.canScrollY) {
+      const maxX = Math.max(160, Math.round(el.clientWidth * 0.45));
+      const maxY = Math.max(120, Math.round(el.clientHeight * 0.45));
+      setPanOffset({
+        x: drag.canScrollX
+          ? drag.startPanX
+          : Math.max(-maxX, Math.min(maxX, drag.startPanX + dx)),
+        y: drag.canScrollY
+          ? drag.startPanY
+          : Math.max(-maxY, Math.min(maxY, drag.startPanY + dy)),
+      });
+    }
+  };
 
   return (
     <main className="flex-1 bg-[var(--bg-app)] flex flex-col min-w-0 overflow-y-auto lg:overflow-hidden">
@@ -1226,8 +1348,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               data-tooltip={mode.tip}
               onClick={() => onChangeSurfaceMode(mode.id)}
               className={`px-2.5 py-1 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${surfaceMode === mode.id
-                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
             >
               {mode.label}
@@ -1248,8 +1370,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 }
                 onClick={() => setZoom(z.value)}
                 className={`px-2 py-1 rounded text-xs font-mono-tabular transition-colors whitespace-nowrap cursor-pointer ${zoom === z.value
-                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
               >
                 {z.label}
@@ -1272,8 +1394,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               setLoupeEnabled(next);
             }}
             className={`px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${loupeEnabled
-                ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              ? 'bg-[#2563EB] border-[#2563EB] text-white'
+              : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
           >
             <Search className="w-3.5 h-3.5" />
@@ -1305,14 +1427,27 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       </div>
 
       {/* Main Inspection Viewport */}
-      <div className="flex-1 min-h-0 overflow-auto flex p-3 sm:p-6 relative">
+      <div
+        ref={studioViewportRef}
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={endViewportPanDrag}
+        onPointerCancel={endViewportPanDrag}
+        onLostPointerCapture={endViewportPanDrag}
+        className={`flex-1 min-h-0 overflow-auto flex p-3 sm:p-6 relative select-none ${isPanDragging ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
+      >
         <div
           className={`relative m-auto rounded-xl border border-[var(--border-strong)] overflow-hidden transition-colors duration-200 flex items-center justify-center ${zoom === 1
-              ? 'w-full max-w-[760px] min-h-[260px] sm:min-h-[360px] lg:min-h-[460px] px-3 pt-12 pb-5 sm:px-9 sm:pt-11 sm:pb-9'
-              : 'px-9 pt-11 pb-9'
+            ? 'w-full max-w-[760px] min-h-[260px] sm:min-h-[360px] lg:min-h-[460px] px-3 pt-12 pb-5 sm:px-9 sm:pt-11 sm:pb-9'
+            : 'px-9 pt-11 pb-9'
             } ${proofBedBgClass}`}
           style={{
             ...proofBedBgStyle,
+            transform:
+              panOffset.x !== 0 || panOffset.y !== 0
+                ? `translate3d(${panOffset.x}px, ${panOffset.y}px, 0)`
+                : undefined,
             ...(zoom === 1
               ? {}
               : {
@@ -1529,12 +1664,12 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                         };
                       }}
                       className={`absolute w-3.5 h-3.5 bg-white border-2 border-[#2563EB] rounded-xs ${corner === 'nw'
-                          ? '-top-2 -left-2 cursor-nwse-resize'
-                          : corner === 'ne'
-                            ? '-top-2 -right-2 cursor-nesw-resize'
-                            : corner === 'sw'
-                              ? '-bottom-2 -left-2 cursor-nesw-resize'
-                              : '-bottom-2 -right-2 cursor-nwse-resize'
+                        ? '-top-2 -left-2 cursor-nwse-resize'
+                        : corner === 'ne'
+                          ? '-top-2 -right-2 cursor-nesw-resize'
+                          : corner === 'sw'
+                            ? '-bottom-2 -left-2 cursor-nesw-resize'
+                            : '-bottom-2 -right-2 cursor-nwse-resize'
                         }`}
                     />
                   ))}
@@ -1743,8 +1878,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                     };
                   }}
                   className={`absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 cursor-move flex items-center justify-center ${mark.id === prepInteractive.selectedMarkId
-                      ? 'border-[#38BDF8] bg-[#38BDF8]/20'
-                      : 'border-white/50 bg-black/20 hover:border-[#38BDF8]'
+                    ? 'border-[#38BDF8] bg-[#38BDF8]/20'
+                    : 'border-white/50 bg-black/20 hover:border-[#38BDF8]'
                     }`}
                   style={{
                     left: `${mark.x * 100}%`,

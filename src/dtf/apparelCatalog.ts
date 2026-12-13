@@ -539,6 +539,19 @@ export interface LoadedApparelTemplate {
 }
 
 const templateCache = new Map<string, Promise<LoadedApparelTemplate>>();
+const templateInstanceIds = new WeakMap<LoadedApparelTemplate, number>();
+let nextTemplateInstanceId = 1;
+function getTemplateInstanceId(tpl: LoadedApparelTemplate): number {
+  let id = templateInstanceIds.get(tpl);
+  if (!id) {
+    id = nextTemplateInstanceId++;
+    templateInstanceIds.set(tpl, id);
+  }
+  return id;
+}
+
+const garmentBackdropCache = new Map<string, HTMLCanvasElement>();
+const MAX_GARMENT_CACHE_ENTRIES = 12;
 
 function featherMask(mask: Uint8Array, w: number, h: number): Uint8Array {
   const feathered = new Uint8Array(w * h);
@@ -1150,6 +1163,8 @@ export function renderApparelMockupCanvas(params: {
   transferOpacity: number; // 0.5 .. 1.0
   fabricBlend: boolean;
   sleeveCloseup: boolean;
+  /** Skip heavy CPU dye rebuild and pixel-level fabricBlend readback during active drag/resize gestures */
+  fastInteractive?: boolean;
 }): RenderedTransferBounds | null {
   const {
     target,
@@ -1171,6 +1186,7 @@ export function renderApparelMockupCanvas(params: {
     transferOpacity,
     fabricBlend,
     sleeveCloseup,
+    fastInteractive = false,
   } = params;
 
   const w = template.width;
@@ -1189,148 +1205,192 @@ export function renderApparelMockupCanvas(params: {
     apparel.zones[apparel.defaultPlacement] ??
     Object.values(apparel.zones)[0];
 
-  // Render full garment into an offscreen buffer first
-  const work = document.createElement('canvas');
-  work.width = w;
-  work.height = h;
-  const ctx = work.getContext('2d', { willReadFrequently: true })!;
+  const directTarget = Boolean(fastInteractive && !(sleeveCloseup && zone?.zoomCrop));
+  let work: HTMLCanvasElement;
+  let ctx: CanvasRenderingContext2D;
+  if (directTarget) {
+    if (target.width !== w || target.height !== h) {
+      target.width = w;
+      target.height = h;
+    }
+    work = target;
+    ctx = target.getContext('2d')!;
+  } else {
+    work = document.createElement('canvas');
+    work.width = w;
+    work.height = h;
+    ctx = work.getContext('2d', { willReadFrequently: !fastInteractive })!;
+  }
   ctx.clearRect(0, 0, w, h);
 
-  // 1. Calibrated Matte Cotton Dye Pass (zero oversaturation, zero overexposure)
-  const shouldUseRawNativePhoto =
-    (variation === 'white' && swatch.tintRgb === null) ||
-    (variation === 'black' && template.sourceTone === 'black' && swatch.id === 'pitch-black');
+  // 1 & 2. Reuse cached dyed/sized/flipped garment backdrop across drag, resize, and rotate frames
+  const backdropKey = `${getTemplateInstanceId(template)}|${apparel.id}|${variation}|${swatch.id}|${scaleX.toFixed(3)}|${scaleY.toFixed(3)}|${zone?.flipX ? 1 : 0}|${shouldTransformGarment ? 1 : 0}|${zone?.isBackView && !zone.imageUrl ? 1 : 0}`;
+  let cachedBackdrop = garmentBackdropCache.get(backdropKey);
+  if (cachedBackdrop) {
+    // Refresh LRU order
+    garmentBackdropCache.delete(backdropKey);
+    garmentBackdropCache.set(backdropKey, cachedBackdrop);
+  } else {
+    const shouldUseRawNativePhoto =
+      (variation === 'white' && swatch.tintRgb === null) ||
+      (variation === 'black' && template.sourceTone === 'black' && swatch.id === 'pitch-black');
 
-  const buildGarmentLayer = (transparentBackdrop: boolean): HTMLCanvasElement => {
-    const layer = document.createElement('canvas');
-    layer.width = w;
-    layer.height = h;
-    const lctx = layer.getContext('2d', { willReadFrequently: true })!;
+    const buildGarmentLayer = (transparentBackdrop: boolean): HTMLCanvasElement => {
+      const layer = document.createElement('canvas');
+      layer.width = w;
+      layer.height = h;
+      const lctx = layer.getContext('2d', { willReadFrequently: true })!;
 
-    if (!shouldUseRawNativePhoto && swatch.tintRgb) {
-      const outImg = lctx.createImageData(w, h);
-      const out = outImg.data;
-      const base = template.baseData;
-      const mask = template.garmentMask;
-      const [tr, tg, tb] = swatch.tintRgb;
-      const medianLum = template.medianLum;
-      const lumSpread = Math.max(16, (template.p90Lum - template.p10Lum) * 0.62);
+      if (!shouldUseRawNativePhoto && swatch.tintRgb) {
+        const outImg = lctx.createImageData(w, h);
+        const out = outImg.data;
+        const base = template.baseData;
+        const mask = template.garmentMask;
+        const [tr, tg, tb] = swatch.tintRgb;
+        const medianLum = template.medianLum;
+        const lumSpread = Math.max(16, (template.p90Lum - template.p10Lum) * 0.62);
 
-      for (let i = 0; i < w * h; i++) {
-        const o = i * 4;
-        const m = mask[i] / 255;
-        if (m <= 0.01) {
-          if (transparentBackdrop) {
-            out[o + 3] = 0;
-          } else {
-            out[o] = base[o];
-            out[o + 1] = base[o + 1];
-            out[o + 2] = base[o + 2];
-            out[o + 3] = 255;
-          }
-        } else {
-          const r = base[o];
-          const g = base[o + 1];
-          const b = base[o + 2];
-          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-
-          let nr: number;
-          let ng: number;
-          let nb: number;
-
-          if (variation === 'white') {
-            const rel = Math.max(0.72, Math.min(1.06, lum / medianLum));
-            const shade = Math.min(1.0, rel);
-            const sheen = Math.max(0, rel - 1.0) * 85;
-            nr = Math.min(255, tr * shade + sheen);
-            ng = Math.min(255, tg * shade + sheen);
-            nb = Math.min(255, tb * shade + sheen);
-          } else {
-            const delta = Math.max(-1.25, Math.min(1.15, (lum - medianLum) / lumSpread));
-            if (delta < 0) {
-              const shade = Math.max(0.56, 1 + delta * 0.32);
-              nr = tr * shade;
-              ng = tg * shade;
-              nb = tb * shade;
+        for (let i = 0; i < w * h; i++) {
+          const o = i * 4;
+          const m = mask[i] / 255;
+          if (m <= 0.01) {
+            if (transparentBackdrop) {
+              out[o + 3] = 0;
             } else {
-              const shade = 1 + delta * 0.08;
-              const neutralSheen = delta * 9.5;
-              nr = Math.min(255, tr * shade + neutralSheen);
-              ng = Math.min(255, tg * shade + neutralSheen);
-              nb = Math.min(255, tb * shade + neutralSheen);
+              out[o] = base[o];
+              out[o + 1] = base[o + 1];
+              out[o + 2] = base[o + 2];
+              out[o + 3] = 255;
+            }
+          } else {
+            const r = base[o];
+            const g = base[o + 1];
+            const b = base[o + 2];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+            let nr: number;
+            let ng: number;
+            let nb: number;
+
+            if (variation === 'white') {
+              const rel = Math.max(0.72, Math.min(1.06, lum / medianLum));
+              const shade = Math.min(1.0, rel);
+              const sheen = Math.max(0, rel - 1.0) * 85;
+              nr = Math.min(255, tr * shade + sheen);
+              ng = Math.min(255, tg * shade + sheen);
+              nb = Math.min(255, tb * shade + sheen);
+            } else {
+              const delta = Math.max(-1.25, Math.min(1.15, (lum - medianLum) / lumSpread));
+              if (delta < 0) {
+                const shade = Math.max(0.56, 1 + delta * 0.32);
+                nr = tr * shade;
+                ng = tg * shade;
+                nb = tb * shade;
+              } else {
+                const shade = 1 + delta * 0.08;
+                const neutralSheen = delta * 9.5;
+                nr = Math.min(255, tr * shade + neutralSheen);
+                ng = Math.min(255, tg * shade + neutralSheen);
+                nb = Math.min(255, tb * shade + neutralSheen);
+              }
+            }
+
+            if (transparentBackdrop) {
+              out[o] = Math.round(nr);
+              out[o + 1] = Math.round(ng);
+              out[o + 2] = Math.round(nb);
+              out[o + 3] = mask[i];
+            } else {
+              const bgBlendR = variation === 'black' && m < 0.99 ? Math.min(r, 34) : r;
+              const bgBlendG = variation === 'black' && m < 0.99 ? Math.min(g, 38) : g;
+              const bgBlendB = variation === 'black' && m < 0.99 ? Math.min(b, 46) : b;
+              out[o] = Math.round(bgBlendR * (1 - m) + nr * m);
+              out[o + 1] = Math.round(bgBlendG * (1 - m) + ng * m);
+              out[o + 2] = Math.round(bgBlendB * (1 - m) + nb * m);
+              out[o + 3] = 255;
             }
           }
-
-          if (transparentBackdrop) {
-            out[o] = Math.round(nr);
-            out[o + 1] = Math.round(ng);
-            out[o + 2] = Math.round(nb);
-            out[o + 3] = mask[i];
-          } else {
-            const bgBlendR = variation === 'black' && m < 0.99 ? Math.min(r, 34) : r;
-            const bgBlendG = variation === 'black' && m < 0.99 ? Math.min(g, 38) : g;
-            const bgBlendB = variation === 'black' && m < 0.99 ? Math.min(b, 46) : b;
-            out[o] = Math.round(bgBlendR * (1 - m) + nr * m);
-            out[o + 1] = Math.round(bgBlendG * (1 - m) + ng * m);
-            out[o + 2] = Math.round(bgBlendB * (1 - m) + nb * m);
-            out[o + 3] = 255;
-          }
         }
+        lctx.putImageData(outImg, 0, 0);
+      } else if (transparentBackdrop) {
+        const outImg = lctx.createImageData(w, h);
+        const out = outImg.data;
+        const base = template.baseData;
+        const mask = template.garmentMask;
+        for (let i = 0; i < w * h; i++) {
+          const o = i * 4;
+          out[o] = base[o];
+          out[o + 1] = base[o + 1];
+          out[o + 2] = base[o + 2];
+          out[o + 3] = mask[i];
+        }
+        lctx.putImageData(outImg, 0, 0);
+      } else {
+        lctx.drawImage(template.sourceCanvas, 0, 0, w, h);
       }
-      lctx.putImageData(outImg, 0, 0);
-    } else if (transparentBackdrop) {
-      const outImg = lctx.createImageData(w, h);
-      const out = outImg.data;
-      const base = template.baseData;
-      const mask = template.garmentMask;
-      for (let i = 0; i < w * h; i++) {
-        const o = i * 4;
-        out[o] = base[o];
-        out[o + 1] = base[o + 1];
-        out[o + 2] = base[o + 2];
-        out[o + 3] = mask[i];
-      }
-      lctx.putImageData(outImg, 0, 0);
+
+      return layer;
+    };
+
+    cachedBackdrop = document.createElement('canvas');
+    cachedBackdrop.width = w;
+    cachedBackdrop.height = h;
+    const bctx = cachedBackdrop.getContext('2d')!;
+
+    if (shouldTransformGarment) {
+      const bgGrad = bctx.createRadialGradient(
+        w * 0.42,
+        h * 0.32,
+        80,
+        w * 0.5,
+        h * 0.52,
+        h * 0.8
+      );
+      bgGrad.addColorStop(0, '#252A34');
+      bgGrad.addColorStop(0.55, '#191D25');
+      bgGrad.addColorStop(1, '#101319');
+      bctx.fillStyle = bgGrad;
+      bctx.fillRect(0, 0, w, h);
+
+      const isolatedGarment = buildGarmentLayer(true);
+      bctx.save();
+      bctx.translate(w / 2, h / 2);
+      bctx.scale((zone?.flipX ? -1 : 1) * scaleX, scaleY);
+      bctx.imageSmoothingEnabled = true;
+      bctx.imageSmoothingQuality = 'high';
+      bctx.drawImage(isolatedGarment, -w / 2, -h / 2);
+      bctx.restore();
     } else {
-      lctx.drawImage(template.sourceCanvas, 0, 0, w, h);
+      const flatGarment = buildGarmentLayer(false);
+      if (zone?.flipX) {
+        bctx.save();
+        bctx.translate(w, 0);
+        bctx.scale(-1, 1);
+        bctx.drawImage(flatGarment, 0, 0);
+        bctx.restore();
+      } else {
+        bctx.drawImage(flatGarment, 0, 0);
+      }
     }
 
-    return layer;
-  };
+    if (zone?.isBackView && !zone.imageUrl) {
+      applyBackViewAdaptation(bctx, apparel, variation, w, h);
+    }
 
-  if (shouldTransformGarment) {
-    const bgGrad = ctx.createRadialGradient(w * 0.42, h * 0.32, 80, w * 0.5, h * 0.52, h * 0.8);
-    bgGrad.addColorStop(0, '#252A34');
-    bgGrad.addColorStop(0.55, '#191D25');
-    bgGrad.addColorStop(1, '#101319');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
-
-    const isolatedGarment = buildGarmentLayer(true);
-    ctx.save();
-    ctx.translate(w / 2, h / 2);
-    ctx.scale((zone?.flipX ? -1 : 1) * scaleX, scaleY);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(isolatedGarment, -w / 2, -h / 2);
-    ctx.restore();
-  } else {
-    const flatGarment = buildGarmentLayer(false);
-    if (zone?.flipX) {
-      ctx.save();
-      ctx.translate(w, 0);
-      ctx.scale(-1, 1);
-      ctx.drawImage(flatGarment, 0, 0);
-      ctx.restore();
-    } else {
-      ctx.drawImage(flatGarment, 0, 0);
+    garmentBackdropCache.set(backdropKey, cachedBackdrop);
+    while (garmentBackdropCache.size > MAX_GARMENT_CACHE_ENTRIES) {
+      const oldestKey = garmentBackdropCache.keys().next().value;
+      if (!oldestKey) break;
+      const evicted = garmentBackdropCache.get(oldestKey);
+      garmentBackdropCache.delete(oldestKey);
+      if (evicted) {
+        evicted.width = 0;
+        evicted.height = 0;
+      }
     }
   }
 
-  // 2. Back View fallback adaptation if an apparel lacks a dedicated back photo
-  if (zone?.isBackView && !zone.imageUrl) {
-    applyBackViewAdaptation(ctx, apparel, variation, w, h);
-  }
+  ctx.drawImage(cachedBackdrop, 0, 0);
 
   let renderedBounds: RenderedTransferBounds | null = null;
 
@@ -1432,114 +1492,146 @@ export function renderApparelMockupCanvas(params: {
       maxCanvasCustomScale,
     };
 
-    // Prepare scaled (and optionally flipped) transfer canvas
-    const transferLayer = document.createElement('canvas');
-    transferLayer.width = drawW;
-    transferLayer.height = drawH;
-    const tctx = transferLayer.getContext('2d', { willReadFrequently: true })!;
-    tctx.imageSmoothingEnabled = true;
-    tctx.imageSmoothingQuality = 'high';
-    if (flipTransferX || flipTransferY) {
-      tctx.save();
-      tctx.translate(flipTransferX ? drawW : 0, flipTransferY ? drawH : 0);
-      tctx.scale(flipTransferX ? -1 : 1, flipTransferY ? -1 : 1);
-      tctx.drawImage(transfer, 0, 0, drawW, drawH);
-      tctx.restore();
-    } else {
-      tctx.drawImage(transfer, 0, 0, drawW, drawH);
-    }
-
-    // Apply restrained cotton fold lighting modulation when unrotated
-    if (fabricBlend && Math.abs(totalRotationDeg) < 0.5) {
-      const ix0 = Math.max(0, drawX);
-      const iy0 = Math.max(0, drawY);
-      const ix1 = Math.min(w, drawX + drawW);
-      const iy1 = Math.min(h, drawY + drawH);
-      const pw = ix1 - ix0;
-      const ph = iy1 - iy0;
-
-      if (pw > 0 && ph > 0) {
-        const shirtPatch = ctx.getImageData(ix0, iy0, pw, ph);
-        const tImg = tctx.getImageData(0, 0, drawW, drawH);
-        const td = tImg.data;
-        const sd = shirtPatch.data;
-
-        let sumLum = 0;
-        const patchPixels = pw * ph;
-        for (let i = 0; i < patchPixels; i++) {
-          const o = i * 4;
-          sumLum += 0.299 * sd[o] + 0.587 * sd[o + 1] + 0.114 * sd[o + 2];
-        }
-        const meanLum = Math.max(12, sumLum / Math.max(1, patchPixels));
-        const sxOffset = ix0 - drawX;
-        const syOffset = iy0 - drawY;
-
-        for (let y = 0; y < ph; y++) {
-          for (let x = 0; x < pw; x++) {
-            const tx = x + sxOffset;
-            const ty = y + syOffset;
-            if (tx < 0 || tx >= drawW || ty < 0 || ty >= drawH) continue;
-            const to = (ty * drawW + tx) * 4;
-            if (td[to + 3] === 0) continue;
-
-            const so = (y * pw + x) * 4;
-            const sLum = 0.299 * sd[so] + 0.587 * sd[so + 1] + 0.114 * sd[so + 2];
-            const rel = sLum / meanLum;
-            const lightingFactor =
-              variation === 'white'
-                ? 0.9 + 0.11 * Math.max(0.75, Math.min(1.12, rel))
-                : 0.91 + 0.1 * Math.max(0.65, Math.min(1.22, rel));
-
-            td[to] = Math.max(0, Math.min(255, Math.round(td[to] * lightingFactor)));
-            td[to + 1] = Math.max(0, Math.min(255, Math.round(td[to + 1] * lightingFactor)));
-            td[to + 2] = Math.max(0, Math.min(255, Math.round(td[to + 2] * lightingFactor)));
-          }
-        }
-        tctx.putImageData(tImg, 0, 0);
-      }
-    }
-
-    ctx.save();
-    ctx.globalAlpha = transferOpacity;
-    if (Math.abs(totalRotationDeg) > 0.01) {
+    // Fast GPU-direct path during active drag/resize/rotate gestures (skips offscreen allocation & CPU readback)
+    if (fastInteractive) {
+      ctx.save();
+      ctx.globalAlpha = transferOpacity;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'medium';
       ctx.translate(cx, cy);
-      ctx.rotate((totalRotationDeg * Math.PI) / 180);
-      ctx.drawImage(transferLayer, -drawW / 2, -drawH / 2);
+      if (Math.abs(totalRotationDeg) > 0.01) {
+        ctx.rotate((totalRotationDeg * Math.PI) / 180);
+      }
+      if (flipTransferX || flipTransferY) {
+        ctx.scale(flipTransferX ? -1 : 1, flipTransferY ? -1 : 1);
+      }
+      ctx.drawImage(transfer, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
     } else {
-      ctx.drawImage(transferLayer, drawX, drawY);
+      // Prepare scaled (and optionally flipped) transfer canvas
+      const transferLayer = document.createElement('canvas');
+      transferLayer.width = drawW;
+      transferLayer.height = drawH;
+      const tctx = transferLayer.getContext('2d', { willReadFrequently: true })!;
+      tctx.imageSmoothingEnabled = true;
+      tctx.imageSmoothingQuality = 'high';
+      if (flipTransferX || flipTransferY) {
+        tctx.save();
+        tctx.translate(flipTransferX ? drawW : 0, flipTransferY ? drawH : 0);
+        tctx.scale(flipTransferX ? -1 : 1, flipTransferY ? -1 : 1);
+        tctx.drawImage(transfer, 0, 0, drawW, drawH);
+        tctx.restore();
+      } else {
+        tctx.drawImage(transfer, 0, 0, drawW, drawH);
+      }
+
+      // Apply restrained cotton fold lighting modulation when unrotated
+      if (fabricBlend && Math.abs(totalRotationDeg) < 0.5) {
+        const ix0 = Math.max(0, drawX);
+        const iy0 = Math.max(0, drawY);
+        const ix1 = Math.min(w, drawX + drawW);
+        const iy1 = Math.min(h, drawY + drawH);
+        const pw = ix1 - ix0;
+        const ph = iy1 - iy0;
+
+        if (pw > 0 && ph > 0) {
+          const shirtPatch = ctx.getImageData(ix0, iy0, pw, ph);
+          const tImg = tctx.getImageData(0, 0, drawW, drawH);
+          const td = tImg.data;
+          const sd = shirtPatch.data;
+
+          let sumLum = 0;
+          const patchPixels = pw * ph;
+          for (let i = 0; i < patchPixels; i++) {
+            const o = i * 4;
+            sumLum += 0.299 * sd[o] + 0.587 * sd[o + 1] + 0.114 * sd[o + 2];
+          }
+          const meanLum = Math.max(12, sumLum / Math.max(1, patchPixels));
+          const sxOffset = ix0 - drawX;
+          const syOffset = iy0 - drawY;
+
+          for (let y = 0; y < ph; y++) {
+            for (let x = 0; x < pw; x++) {
+              const tx = x + sxOffset;
+              const ty = y + syOffset;
+              if (tx < 0 || tx >= drawW || ty < 0 || ty >= drawH) continue;
+              const to = (ty * drawW + tx) * 4;
+              if (td[to + 3] === 0) continue;
+
+              const so = (y * pw + x) * 4;
+              const sLum = 0.299 * sd[so] + 0.587 * sd[so + 1] + 0.114 * sd[so + 2];
+              const rel = sLum / meanLum;
+              const lightingFactor =
+                variation === 'white'
+                  ? 0.9 + 0.11 * Math.max(0.75, Math.min(1.12, rel))
+                  : 0.91 + 0.1 * Math.max(0.65, Math.min(1.22, rel));
+
+              td[to] = Math.max(0, Math.min(255, Math.round(td[to] * lightingFactor)));
+              td[to + 1] = Math.max(0, Math.min(255, Math.round(td[to + 1] * lightingFactor)));
+              td[to + 2] = Math.max(0, Math.min(255, Math.round(td[to + 2] * lightingFactor)));
+            }
+          }
+          tctx.putImageData(tImg, 0, 0);
+        }
+      }
+
+      ctx.save();
+      ctx.globalAlpha = transferOpacity;
+      if (Math.abs(totalRotationDeg) > 0.01) {
+        ctx.translate(cx, cy);
+        ctx.rotate((totalRotationDeg * Math.PI) / 180);
+        ctx.drawImage(transferLayer, -drawW / 2, -drawH / 2);
+      } else {
+        ctx.drawImage(transferLayer, drawX, drawY);
+      }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   // 4. Present either Full Garment or 2.3x Sleeve Close-Up onto the visible target canvas
-  if (target.width !== w || target.height !== h) {
-    target.width = w;
-    target.height = h;
-  }
-  const destCtx = target.getContext('2d')!;
-  destCtx.clearRect(0, 0, w, h);
+  if (!directTarget) {
+    if (target.width !== w || target.height !== h) {
+      target.width = w;
+      target.height = h;
+    }
+    const destCtx = target.getContext('2d')!;
+    destCtx.clearRect(0, 0, w, h);
 
-  if (sleeveCloseup && zone?.zoomCrop) {
+    if (sleeveCloseup && zone?.zoomCrop) {
+      const { cx, cy, zoom } = zone.zoomCrop;
+      const cropW = Math.round(w / zoom);
+      const cropH = Math.round(h / zoom);
+      const sx = Math.max(0, Math.min(w - cropW, Math.round(cx * w - cropW / 2)));
+      const sy = Math.max(0, Math.min(h - cropH, Math.round(cy * h - cropH / 2)));
+      destCtx.imageSmoothingEnabled = true;
+      destCtx.imageSmoothingQuality = 'high';
+      destCtx.drawImage(work, sx, sy, cropW, cropH, 0, 0, w, h);
+
+      if (renderedBounds) {
+        renderedBounds = {
+          ...renderedBounds,
+          cx: ((renderedBounds.cx - sx) / cropW) * w,
+          cy: ((renderedBounds.cy - sy) / cropH) * h,
+          drawW: (renderedBounds.drawW / cropW) * w,
+          drawH: (renderedBounds.drawH / cropH) * h,
+        };
+      }
+    } else {
+      destCtx.drawImage(work, 0, 0);
+    }
+  } else if (sleeveCloseup && zone?.zoomCrop && renderedBounds) {
     const { cx, cy, zoom } = zone.zoomCrop;
     const cropW = Math.round(w / zoom);
     const cropH = Math.round(h / zoom);
     const sx = Math.max(0, Math.min(w - cropW, Math.round(cx * w - cropW / 2)));
     const sy = Math.max(0, Math.min(h - cropH, Math.round(cy * h - cropH / 2)));
-    destCtx.imageSmoothingEnabled = true;
-    destCtx.imageSmoothingQuality = 'high';
-    destCtx.drawImage(work, sx, sy, cropW, cropH, 0, 0, w, h);
-
-    if (renderedBounds) {
-      renderedBounds = {
-        ...renderedBounds,
-        cx: ((renderedBounds.cx - sx) / cropW) * w,
-        cy: ((renderedBounds.cy - sy) / cropH) * h,
-        drawW: (renderedBounds.drawW / cropW) * w,
-        drawH: (renderedBounds.drawH / cropH) * h,
-      };
-    }
-  } else {
-    destCtx.drawImage(work, 0, 0);
+    renderedBounds = {
+      ...renderedBounds,
+      cx: ((renderedBounds.cx - sx) / cropW) * w,
+      cy: ((renderedBounds.cy - sy) / cropH) * h,
+      drawW: (renderedBounds.drawW / cropW) * w,
+      drawH: (renderedBounds.drawH / cropH) * h,
+    };
   }
 
   return renderedBounds;
