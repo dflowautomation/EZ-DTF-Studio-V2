@@ -961,7 +961,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   onClick={() =>
                     onChangeSettings({
                       blackShirtColorStyle: opt.id,
-                      blackShirtKeyline: opt.id === 'vivid-lift',
+                      blackShirtKeyline:
+                        opt.id === 'knockout-halftone' || opt.id === 'vivid-lift',
                     })
                   }
                   className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${active

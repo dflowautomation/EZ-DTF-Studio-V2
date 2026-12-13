@@ -415,7 +415,7 @@ export function getDefaultHalftoneSettings(kind: DesignKind): HalftoneSettings {
       softnessVentilation: 30,
       protectFineEdges: true,
       hardAlphaDTF: false,
-      blackShirtKeyline: false,
+      blackShirtKeyline: true,
       blackShirtKeylineWidthMm: 1.1,
       blackShirtTypographicStyle: 'inverted-white',
       blackShirtIllustrationStyle: 'knockout-soft',
