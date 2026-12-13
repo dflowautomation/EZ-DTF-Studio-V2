@@ -151,6 +151,7 @@ export default function App() {
   const [settingsByDesign, setSettingsByDesign] = useState<Record<string, HalftoneSettings>>({});
 
   const [widthByDesign, setWidthByDesign] = useState<Record<string, number>>({});
+  const [liveWidthInches, setLiveWidthInches] = useState<number | null>(null);
 
   const [aspectByDesign, setAspectByDesign] = useState<Record<string, number>>({});
 
@@ -288,6 +289,10 @@ export default function App() {
     : getGarmentSizeSpec(garmentFit, garmentSize).printWidthInches;
   const activeAspect = activeDesign ? aspectByDesign[activeDesign.id] ?? 1.4 : 1.4;
   const activeHeightInches = activeWidthInches / activeAspect;
+  const displayWidthInches = liveWidthInches ?? activeWidthInches;
+  const displayHeightInches = displayWidthInches / activeAspect;
+  const displayExportWidthPx = Math.round(displayWidthInches * 300);
+  const displayExportHeightPx = Math.round(displayHeightInches * 300);
   const activeExportWidthPx = Math.round(activeWidthInches * 300);
   const activeExportHeightPx = Math.round(activeHeightInches * 300);
 
@@ -320,6 +325,7 @@ export default function App() {
   const handleSelectDesign = useCallback((nextId: string) => {
     setSoloLayerId(null);
     setLastPickedColor(null);
+    setLiveWidthInches(null);
     setPrepInteractive(createInitialPrepInteractiveState());
     setActiveDesignId(nextId);
   }, []);
@@ -694,12 +700,12 @@ export default function App() {
         activeSettings.enabled &&
         prepInteractive.eraserColorRgb
         ? [
-            {
-              rgb: prepInteractive.eraserColorRgb,
-              hex: prepInteractive.eraserColorHex,
-              tolerance: prepInteractive.eraserColorTolerance,
-            },
-          ]
+          {
+            rgb: prepInteractive.eraserColorRgb,
+            hex: prepInteractive.eraserColorHex,
+            tolerance: prepInteractive.eraserColorTolerance,
+          },
+        ]
         : undefined,
     [
       prepInteractive.activeTool,
@@ -1906,12 +1912,13 @@ export default function App() {
     onChangeDesignKind: handleChangeDesignKind,
     settings: activeSettings,
     onChangeSettings: handleUpdateSettings,
-    widthInches: activeWidthInches,
-    heightInches: activeHeightInches,
-    exportWidthPx: activeExportWidthPx,
-    exportHeightPx: activeExportHeightPx,
+    widthInches: displayWidthInches,
+    heightInches: displayHeightInches,
+    exportWidthPx: displayExportWidthPx,
+    exportHeightPx: displayExportHeightPx,
     onChangeWidthInches: (w: number) => {
       if (!activeDesign) return;
+      setLiveWidthInches(null);
       setWidthByDesign((prev) => ({ ...prev, [activeDesign.id]: w }));
     },
     unit,
@@ -1988,8 +1995,8 @@ export default function App() {
               data-tooltip="Open artwork files, shirt variation, and print size controls"
               onClick={() => setMobileDrawer((d) => (d === 'left' ? null : 'left'))}
               className={`lg:hidden h-8 sm:h-9 px-2 md:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${mobileDrawer === 'left'
-                  ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                  : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
             >
               <PanelLeft className="w-4 h-4" />
@@ -2029,8 +2036,8 @@ export default function App() {
                 onClick={() => setWorkspaceTab(tab.id)}
                 data-tooltip={tab.tip}
                 className={`h-14 inline-flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${active
-                    ? 'border-[#3B82F6] text-[var(--text-primary)]'
-                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'border-[#3B82F6] text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
               >
                 {tab.label}
@@ -2048,8 +2055,8 @@ export default function App() {
               data-tooltip="Open halftone settings, layer stack, and 300 DPI export dock"
               onClick={() => setMobileDrawer((d) => (d === 'right' ? null : 'right'))}
               className={`xl:hidden h-8 sm:h-9 px-2 md:px-2.5 lg:px-2 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${mobileDrawer === 'right'
-                  ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                  : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
             >
               <SlidersHorizontal className="w-4 h-4" />
@@ -2093,8 +2100,8 @@ export default function App() {
             }
             onClick={handleToggleBeforeAfterCompare}
             className={`h-8 sm:h-9 px-2 xl:px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${beforeAfterCompare && workspaceTab === 'studio'
-                ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              ? 'bg-[#2563EB] border-[#2563EB] text-white'
+              : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
           >
             <SplitSquareHorizontal className="w-4 h-4 shrink-0" />
@@ -2112,8 +2119,8 @@ export default function App() {
             }
             onClick={handleToggleFullscreen}
             className={`hidden sm:inline-flex h-8 w-8 sm:h-9 sm:w-9 rounded-lg border items-center justify-center transition-colors shrink-0 cursor-pointer ${isFullscreen
-                ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              ? 'bg-[#2563EB] border-[#2563EB] text-white'
+              : 'bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
           >
             {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
@@ -2167,8 +2174,8 @@ export default function App() {
                 onClick={() => setWorkspaceTab(tab.id)}
                 data-tooltip={tab.tip}
                 className={`h-9 px-1 sm:px-3 inline-flex items-center justify-center border-b-2 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${active
-                    ? 'border-[#3B82F6] text-[var(--text-primary)]'
-                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'border-[#3B82F6] text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
               >
                 <span className="sm:hidden">{tab.mobileLabel}</span>
@@ -2219,8 +2226,10 @@ export default function App() {
                 heightInches={activeHeightInches}
                 onChangeWidthInches={(w) => {
                   if (!activeDesign) return;
+                  setLiveWidthInches(null);
                   setWidthByDesign((prev) => ({ ...prev, [activeDesign.id]: w }));
                 }}
+                onPreviewWidthInches={setLiveWidthInches}
                 unit={unit}
                 apparelId={apparelId}
                 onChangeApparelId={setApparelId}

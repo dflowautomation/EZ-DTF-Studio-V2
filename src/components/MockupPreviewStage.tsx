@@ -23,6 +23,7 @@ import {
   LIGHT_FABRIC_SWATCHES,
   PLACEMENT_META,
   formatPlacementShortSpec,
+  getRecommendedPlacementWidthInches,
   loadApparelTemplate,
   renderApparelMockupCanvas,
   type ApparelType,
@@ -94,6 +95,7 @@ interface MockupPreviewStageProps {
   widthInches: number;
   heightInches: number;
   onChangeWidthInches: (width: number) => void;
+  onPreviewWidthInches?: (width: number | null) => void;
   unit: MeasurementUnit;
   apparelId: ApparelType;
   onChangeApparelId: (id: ApparelType) => void;
@@ -114,6 +116,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
   widthInches,
   heightInches,
   onChangeWidthInches,
+  onPreviewWidthInches,
   unit,
   apparelId,
   onChangeApparelId,
@@ -337,11 +340,23 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     onChangeApparelId(nextId);
     setOffset({ x: 0, y: 0 });
     setCustomScale(1);
+    const nextPlacement = nextSpec.placements.includes(placement)
+      ? placement
+      : nextSpec.defaultPlacement;
     if (!nextSpec.placements.includes(placement)) {
-      setPlacement(nextSpec.defaultPlacement);
-      setSleeveCloseup(Boolean(nextSpec.zones[nextSpec.defaultPlacement]?.zoomCrop));
-    } else {
-      setSleeveCloseup(Boolean(nextSpec.zones[placement]?.zoomCrop));
+      setPlacement(nextPlacement);
+    }
+    setSleeveCloseup(Boolean(nextSpec.zones[nextPlacement]?.zoomCrop));
+    if (
+      !nextSpec.placements.includes(placement) ||
+      nextSpec.supportsSizing !== activeApparel.supportsSizing
+    ) {
+      const nextSizeSpec = nextSpec.supportsSizing
+        ? getGarmentSizeSpec(garmentFit, garmentSize)
+        : null;
+      onChangeWidthInches(
+        getRecommendedPlacementWidthInches(nextSpec, nextPlacement, nextSizeSpec)
+      );
     }
   };
 
@@ -350,6 +365,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     setOffset({ x: 0, y: 0 });
     setCustomScale(1);
     setSleeveCloseup(Boolean(activeApparel.zones[nextPlacement]?.zoomCrop));
+    const targetFit: GarmentFit =
+      nextPlacement === 'oversized' && activeApparel.supportsSizing
+        ? 'oversized'
+        : garmentFit;
     if (
       nextPlacement === 'oversized' &&
       activeApparel.supportsSizing &&
@@ -357,6 +376,12 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     ) {
       onChangeGarmentFit('oversized');
     }
+    const nextSizeSpec = activeApparel.supportsSizing
+      ? getGarmentSizeSpec(targetFit, garmentSize)
+      : null;
+    onChangeWidthInches(
+      getRecommendedPlacementWidthInches(activeApparel, nextPlacement, nextSizeSpec)
+    );
   };
 
   // Load light & dark studio templates for active apparel & angle placement
@@ -400,7 +425,10 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       pendingGestureRef.current = null;
       if (pending.offset !== undefined) setOffset(pending.offset);
       if (pending.snappedX !== undefined) setSnappedCenterX(pending.snappedX);
-      if (pending.widthInches !== undefined) setDraftWidthInches(pending.widthInches);
+      if (pending.widthInches !== undefined) {
+        setDraftWidthInches(pending.widthInches);
+        onPreviewWidthInches?.(pending.widthInches);
+      }
       if (pending.customScale !== undefined) setCustomScale(pending.customScale);
       if (pending.rotationDeg !== undefined) setExtraRotationDeg(pending.rotationDeg);
     };
@@ -448,7 +476,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
 
         if (g.usesWidthInches) {
           const nextWidth = Math.max(
-            2,
+            0.5,
             Math.min(g.maxWidthInches, Math.round(g.startWidthInches * ratio * 10) / 10)
           );
           draftWidthRef.current = nextWidth;
@@ -502,6 +530,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
         const finalWidth = draftWidthRef.current;
         draftWidthRef.current = null;
         setDraftWidthInches(null);
+        onPreviewWidthInches?.(null);
         onChangeWidthInches(finalWidth);
       }
       if (!gestureRef.current) return;
@@ -523,7 +552,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       window.removeEventListener('pointerup', handleWindowPointerUp);
       window.removeEventListener('pointercancel', handleWindowPointerUp);
     };
-  }, [hasZoomCrop, sleeveCloseup, activeZone, onChangeWidthInches]);
+  }, [hasZoomCrop, sleeveCloseup, activeZone, onChangeWidthInches, onPreviewWidthInches]);
 
   // Render White / Light Garment Mockup Canvas
   useEffect(() => {
@@ -542,7 +571,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       garmentSize,
       offsetXNorm: offset.x,
       offsetYNorm: offset.y,
-      customScale: isFullTorsoPlacement ? 1 : customScale,
+      customScale: 1,
       extraRotationDeg,
       flipTransferX,
       flipTransferY,
@@ -594,7 +623,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       garmentSize,
       offsetXNorm: offset.x,
       offsetYNorm: offset.y,
-      customScale: isFullTorsoPlacement ? 1 : customScale,
+      customScale: 1,
       extraRotationDeg,
       flipTransferX,
       flipTransferY,
@@ -733,7 +762,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
       startCustomScale: customScale,
       maxWidthInches: Math.max(effectiveWidthInches, b.maxCanvasWidthInches),
       maxCustomScale: Math.max(customScale, b.maxCanvasCustomScale),
-      usesWidthInches: isFullTorsoPlacement,
+      usesWidthInches: true,
     };
     setActiveGestureKind('resize');
   };
@@ -1082,18 +1111,9 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                         ) {
                           e.preventDefault();
                           const grow = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1;
-                          if (isFullTorsoPlacement) {
-                            onChangeWidthInches(
-                              Math.max(2, Number((effectiveWidthInches + grow * 0.25).toFixed(2)))
-                            );
-                          } else {
-                            setCustomScale(
-                              Math.max(
-                                0.25,
-                                Math.min(maxCustomScale, Number((customScale + grow * 0.05).toFixed(2)))
-                              )
-                            );
-                          }
+                          onChangeWidthInches(
+                            Math.max(0.5, Number((effectiveWidthInches + grow * 0.25).toFixed(2)))
+                          );
                         }
                       }}
                       className={`absolute ${corner.pos} ${corner.cursor} w-4 h-4 rounded-sm bg-white border-2 border-[#2563EB] shadow-md hover:scale-125 transition-transform`}
@@ -1103,9 +1123,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                   {/* Live Readout Badge Below Artwork */}
                   <div className="pointer-events-none absolute left-1/2 -bottom-6 -translate-x-1/2 whitespace-nowrap">
                     <span className="px-1.5 py-0.5 rounded bg-[#0F172A]/90 border border-[#3B82F6]/60 text-[10px] font-mono-tabular text-white shadow">
-                      {isFullTorsoPlacement
-                        ? formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)
-                        : `${Math.round(customScale * 100)}%`}
+                      {formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)}
                       {extraRotationDeg !== 0 ? ` · ${extraRotationDeg}°` : ''}
                     </span>
                   </div>
@@ -1424,7 +1442,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
                   const sp = getGarmentSizeSpec(garmentFit, sz);
                   return (
                     <option key={sz} value={sz}>
-                      {sz} ({formatCompactLength(sp.printWidthInches, unit)})
+                      {sz} ({formatCompactLength(sp.chestInches + (activeApparel.chestOffsetInches ?? 0), unit)}×{formatCompactLength(sp.lengthInches, unit)})
                     </option>
                   );
                 })}
@@ -1516,6 +1534,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
             widthInches={widthInches}
             heightInches={heightInches}
             onChangeWidthInches={onChangeWidthInches}
+            onPreviewWidthInches={onPreviewWidthInches}
             unit={unit}
             garmentFit={garmentFit}
             garmentSize={garmentSize}

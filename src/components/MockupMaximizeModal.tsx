@@ -70,6 +70,7 @@ interface MockupMaximizeModalProps {
   widthInches: number;
   heightInches: number;
   onChangeWidthInches: (w: number) => void;
+  onPreviewWidthInches?: (w: number | null) => void;
   unit: MeasurementUnit;
   garmentFit: GarmentFit;
   garmentSize: GarmentSize;
@@ -151,6 +152,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
   widthInches,
   heightInches,
   onChangeWidthInches,
+  onPreviewWidthInches,
   unit,
   garmentFit,
   garmentSize,
@@ -231,9 +233,10 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       const finalWidth = draftWidthRef.current;
       draftWidthRef.current = null;
       setDraftWidthInches(null);
+      onPreviewWidthInches?.(null);
       onChangeWidthInches(finalWidth);
     }
-  }, [onChangeWidthInches]);
+  }, [onChangeWidthInches, onPreviewWidthInches]);
 
   useEffect(() => {
     if (activeGestureKind !== 'resize') {
@@ -378,7 +381,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       garmentSize,
       offsetXNorm: offset.x,
       offsetYNorm: offset.y,
-      customScale: isFullTorsoPlacement ? 1 : customScale,
+      customScale: 1,
       extraRotationDeg,
       flipTransferX,
       flipTransferY,
@@ -459,7 +462,10 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       pendingGestureRef.current = null;
       if (pending.offset !== undefined) onChangeOffset(pending.offset);
       if (pending.snappedX !== undefined) setSnappedCenterX(pending.snappedX);
-      if (pending.widthInches !== undefined) setDraftWidthInches(pending.widthInches);
+      if (pending.widthInches !== undefined) {
+        setDraftWidthInches(pending.widthInches);
+        onPreviewWidthInches?.(pending.widthInches);
+      }
       if (pending.customScale !== undefined) onChangeCustomScale(pending.customScale);
       if (pending.rotationDeg !== undefined) onChangeExtraRotationDeg(pending.rotationDeg);
     };
@@ -507,7 +513,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
 
         if (g.usesWidthInches) {
           const nextWidth = Math.max(
-            2,
+            0.5,
             Math.min(g.maxWidthInches, Math.round(g.startWidthInches * ratio * 10) / 10)
           );
           draftWidthRef.current = nextWidth;
@@ -561,6 +567,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
         const finalWidth = draftWidthRef.current;
         draftWidthRef.current = null;
         setDraftWidthInches(null);
+        onPreviewWidthInches?.(null);
         onChangeWidthInches(finalWidth);
       }
       if (!gestureRef.current) return;
@@ -588,6 +595,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
     activeZone,
     onChangeOffset,
     onChangeWidthInches,
+    onPreviewWidthInches,
     onChangeCustomScale,
     onChangeExtraRotationDeg,
   ]);
@@ -635,7 +643,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
       startCustomScale: customScale,
       maxWidthInches: Math.max(effectiveWidthInches, bounds ? bounds.maxCanvasWidthInches : 120),
       maxCustomScale: Math.max(customScale, bounds ? bounds.maxCanvasCustomScale : 5),
-      usesWidthInches: isFullTorsoPlacement,
+      usesWidthInches: true,
     };
     setActiveGestureKind('resize');
   };
@@ -975,15 +983,9 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                           ) {
                             e.preventDefault();
                             const grow = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1;
-                            if (isFullTorsoPlacement) {
-                              onChangeWidthInches(
-                                Math.max(2, Number((widthInches + grow * 0.25).toFixed(2)))
-                              );
-                            } else {
-                              onChangeCustomScale(
-                                Math.max(0.25, Math.min(maxCustomScale, Number((customScale + grow * 0.05).toFixed(2))))
-                              );
-                            }
+                            onChangeWidthInches(
+                              Math.max(0.5, Number((effectiveWidthInches + grow * 0.25).toFixed(2)))
+                            );
                           }
                         }}
                         className={`absolute ${corner.pos} ${corner.cursor} w-5 h-5 sm:w-4 sm:h-4 rounded-sm bg-white border-2 border-[#2563EB] shadow-md hover:scale-125 transition-transform`}
@@ -993,9 +995,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                     {/* Live Readout Badge Below Artwork */}
                     <div className="pointer-events-none absolute left-1/2 -bottom-7 -translate-x-1/2 whitespace-nowrap">
                       <span className="px-2 py-0.5 rounded bg-[#0F172A]/90 border border-[#3B82F6]/60 text-[10px] font-mono-tabular text-white shadow">
-                        {isFullTorsoPlacement
-                          ? formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)
-                          : `${Math.round(customScale * 100)}%`}
+                        {formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)}
                         {extraRotationDeg !== 0 ? ` · ${extraRotationDeg}°` : ''}
                       </span>
                     </div>
@@ -1036,9 +1036,8 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                   : 'Drag artwork to reposition · Drag corners to resize · Drag top handle to rotate'}
               </span>
               <span className="font-mono-tabular">
-                {isFullTorsoPlacement
-                  ? `${PLACEMENT_META[placement].label} · ${formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)} @ 300 DPI`
-                  : `${formatPlacementShortSpec(placement, unit)} · ${Math.round(customScale * 100)}% scale`}
+                {PLACEMENT_META[placement].label} ·{' '}
+                {formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)} @ 300 DPI
               </span>
             </div>
             <MatrixLoadingOverlay
@@ -1058,120 +1057,68 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
             } w-full sm:w-[272px] lg:w-[320px] shrink-0 border-t sm:border-t-0 sm:border-l border-[var(--border-subtle)] bg-[var(--bg-panel)] flex-col max-h-[42dvh] sm:max-h-none overflow-y-auto`}
           >
             <div className="p-4 space-y-5">
-              {/* 1. Resize & Scale */}
+              {/* 1. Print Size (300 DPI) */}
               <section className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    {isFullTorsoPlacement ? 'Print Size (300 DPI)' : 'Artwork Scale'}
+                    Print Size (300 DPI)
                   </h3>
                   <span className="text-xs font-mono-tabular font-medium text-[var(--text-primary)]">
-                    {isFullTorsoPlacement
-                      ? formatLength(effectiveWidthInches, unit, 1, 1)
-                      : `${Math.round(customScale * 100)}%`}
+                    {formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)}
                   </span>
                 </div>
 
-                {isFullTorsoPlacement ? (
-                  <div className="space-y-2.5">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        aria-label="Decrease print width"
-                        data-tooltip={`Reduce print width by ${formatCompactLength(0.5, unit)}`}
-                        onClick={() =>
-                          onChangeWidthInches(Math.max(2, Math.round((widthInches - 0.5) * 10) / 10))
-                        }
-                        className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <input
-                        type="range"
-                        aria-label="Print width"
-                        min={2}
-                        max={sliderMaxWidthInches}
-                        step={0.1}
-                        value={effectiveWidthInches}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          draftWidthRef.current = v;
-                          setDraftWidthInches(v);
-                        }}
-                        onPointerUp={commitDraftWidth}
-                        onKeyUp={commitDraftWidth}
-                        onBlur={commitDraftWidth}
-                        className="flex-1 studio-slider"
-                      />
-                      <button
-                        type="button"
-                        aria-label="Increase print width"
-                        data-tooltip={`Increase print width by ${formatCompactLength(0.5, unit)}`}
-                        onClick={() =>
-                          onChangeWidthInches(Math.round((widthInches + 0.5) * 10) / 10)
-                        }
-                        className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[var(--text-muted)]">
-                      <span>{formatLength(2, unit, 0, 0)}</span>
-                      <span className="text-[var(--text-secondary)]">
-                        {formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)}
-                      </span>
-                      <span>{formatLength(sliderMaxWidthInches, unit, 0, 0)}</span>
-                    </div>
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="Decrease print width"
+                      data-tooltip={`Reduce print width by ${formatCompactLength(0.5, unit)}`}
+                      onClick={() =>
+                        onChangeWidthInches(Math.max(0.5, Math.round((widthInches - 0.5) * 10) / 10))
+                      }
+                      className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <input
+                      type="range"
+                      aria-label="Print width"
+                      min={0.5}
+                      max={sliderMaxWidthInches}
+                      step={0.1}
+                      value={effectiveWidthInches}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        draftWidthRef.current = v;
+                        setDraftWidthInches(v);
+                        onPreviewWidthInches?.(v);
+                      }}
+                      onPointerUp={commitDraftWidth}
+                      onKeyUp={commitDraftWidth}
+                      onBlur={commitDraftWidth}
+                      className="flex-1 studio-slider"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Increase print width"
+                      data-tooltip={`Increase print width by ${formatCompactLength(0.5, unit)}`}
+                      onClick={() =>
+                        onChangeWidthInches(Math.round((widthInches + 0.5) * 10) / 10)
+                      }
+                      className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        aria-label="Decrease scale"
-                        data-tooltip="Shrink artwork scale by 5%"
-                        onClick={() =>
-                          onChangeCustomScale(Math.max(0.25, Math.round((customScale - 0.05) * 100) / 100))
-                        }
-                        className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <input
-                        type="range"
-                        aria-label="Artwork scale"
-                        min={25}
-                        max={Math.round(maxCustomScale * 100)}
-                        step={1}
-                        value={Math.round(customScale * 100)}
-                        onChange={(e) => onChangeCustomScale(Number(e.target.value) / 100)}
-                        className="flex-1 studio-slider"
-                      />
-                      <button
-                        type="button"
-                        aria-label="Increase scale"
-                        data-tooltip="Enlarge artwork scale by 5%"
-                        onClick={() =>
-                          onChangeCustomScale(Math.min(maxCustomScale, Math.round((customScale + 0.05) * 100) / 100))
-                        }
-                        className="w-7 h-7 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[var(--text-muted)]">
-                      <span>25%</span>
-                      <button
-                        type="button"
-                        data-tooltip="Reset artwork scale back to 100%"
-                        onClick={() => onChangeCustomScale(1)}
-                        className="text-[#3B82F6] hover:underline cursor-pointer"
-                      >
-                        Reset 100%
-                      </button>
-                      <span>{Math.round(maxCustomScale * 100)}%</span>
-                    </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[var(--text-muted)]">
+                    <span>{formatLength(0.5, unit, 1, 0)}</span>
+                    <span className="text-[var(--text-secondary)]">
+                      {formatDims(effectiveWidthInches, effectiveHeightInches, unit, 1, 1)}
+                    </span>
+                    <span>{formatLength(sliderMaxWidthInches, unit, 0, 0)}</span>
                   </div>
-                )}
+                </div>
 
                 {apparel.supportsSizing && (
                   <div className="pt-1 flex items-center gap-2">
@@ -1206,7 +1153,7 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
                         const sp = getGarmentSizeSpec(garmentFit, sz);
                         return (
                           <option key={sz} value={sz}>
-                            {sz} ({formatCompactLength(sp.printWidthInches, unit)})
+                            {sz} ({formatCompactLength(sp.chestInches + (apparel.chestOffsetInches ?? 0), unit)}×{formatCompactLength(sp.lengthInches, unit)})
                           </option>
                         );
                       })}

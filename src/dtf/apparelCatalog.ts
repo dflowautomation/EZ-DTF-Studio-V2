@@ -3,6 +3,7 @@ import {
   getGarmentSizeSpec,
   type GarmentFit,
   type GarmentSize,
+  type GarmentSizeSpec,
   type GarmentVariation,
   type MeasurementUnit,
 } from './types';
@@ -1166,6 +1167,32 @@ export interface RenderedTransferBounds {
   maxCanvasCustomScale: number;
 }
 
+export function getRecommendedPlacementWidthInches(
+  apparel: ApparelSpec,
+  placement: PlacementPreset,
+  sizeSpec: GarmentSizeSpec | null
+): number {
+  if (!apparel.supportsSizing) {
+    if (placement === 'front-panel') return 4.25;
+    if (placement === 'cap-left' || placement === 'cap-right') return 2.75;
+    if (placement === 'cap-back') return 3.25;
+    if (placement === 'cuff-front') return 3.5;
+    if (placement === 'crown-center') return 4.25;
+    return 4;
+  }
+  if (placement === 'left-chest') return sizeSpec?.pocketWidthInches ?? 3.75;
+  if (placement === 'left-sleeve' || placement === 'right-sleeve') {
+    return sizeSpec?.sleeveWidthInches ?? 3.5;
+  }
+  if (placement === 'left-side' || placement === 'right-side') {
+    return sizeSpec?.sidePanelWidthInches ?? 4.75;
+  }
+  if (placement === 'oversized') {
+    return sizeSpec ? Math.min(sizeSpec.chestInches - 2, sizeSpec.printWidthInches + 2) : 13;
+  }
+  return sizeSpec?.printWidthInches ?? 10;
+}
+
 export function renderApparelMockupCanvas(params: {
   target: HTMLCanvasElement;
   apparel: ApparelSpec;
@@ -1425,43 +1452,34 @@ export function renderApparelMockupCanvas(params: {
       ? sizeSpec.chestInches + (apparel.chestOffsetInches ?? 0)
       : apparel.torsoInches;
     const torsoWidthPx = w * apparel.torsoWidthNorm * scaleX;
-    const pxPerInch = torsoWidthPx / effectiveChestInches;
+    const pxPerInch = torsoWidthPx / Math.max(1, effectiveChestInches);
     const aspect = transfer.width / transfer.height;
 
-    let baseDrawWAtScale1: number;
+    let pxPerWidthInchAtScale1: number;
     if (sizeSpec) {
       if (placement === 'left-chest') {
-        const chestPrintInches =
-          safeWidthInches <= 5.5 ? safeWidthInches : sizeSpec.pocketWidthInches;
-        baseDrawWAtScale1 = chestPrintInches * pxPerInch;
+        pxPerWidthInchAtScale1 = pxPerInch;
       } else if (placement === 'left-sleeve' || placement === 'right-sleeve') {
-        const sleevePrintInches =
-          safeWidthInches <= 5.0 ? safeWidthInches : sizeSpec.sleeveWidthInches;
-        const refScale = (sleevePrintInches / 3.75) * (20.0 / effectiveChestInches);
-        const baseNorm = zone.fixedWidthNorm ?? 0.18;
-        baseDrawWAtScale1 =
-          baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale));
+        pxPerWidthInchAtScale1 =
+          (((zone.fixedWidthNorm ?? 0.18) * w * scaleX) / 3.75) * (20.0 / effectiveChestInches);
       } else if (placement === 'left-side' || placement === 'right-side') {
-        const sidePrintInches =
-          safeWidthInches <= 6.5 ? safeWidthInches : sizeSpec.sidePanelWidthInches;
-        const refScale = (sidePrintInches / 4.75) * (20.0 / effectiveChestInches);
-        const baseNorm = zone.fixedWidthNorm ?? 0.26;
-        baseDrawWAtScale1 =
-          baseNorm * w * scaleX * Math.max(0.76, Math.min(1.24, refScale));
+        pxPerWidthInchAtScale1 =
+          (((zone.fixedWidthNorm ?? 0.26) * w * scaleX) / 4.75) * (20.0 / effectiveChestInches);
       } else {
-        baseDrawWAtScale1 = safeWidthInches * zone.scaleFactor * pxPerInch;
+        pxPerWidthInchAtScale1 = zone.scaleFactor * pxPerInch;
       }
-    } else if (zone.fixedWidthNorm) {
-      baseDrawWAtScale1 = zone.fixedWidthNorm * w;
     } else {
-      baseDrawWAtScale1 = safeWidthInches * zone.scaleFactor * pxPerInch;
+      pxPerWidthInchAtScale1 = pxPerInch;
     }
 
-    let drawW = Math.round(baseDrawWAtScale1 * safeCustomScale);
+    const pxPerWidthInch = Math.max(0.001, pxPerWidthInchAtScale1 * safeCustomScale);
+    let drawW = Math.round(safeWidthInches * pxPerWidthInch);
     const maxFitW = Math.min(w, h * aspect);
-    const pxPerWidthInch = Math.max(0.001, zone.scaleFactor * pxPerInch * safeCustomScale);
-    const maxCanvasWidthInches = Math.max(2, maxFitW / pxPerWidthInch);
-    const maxCanvasCustomScale = Math.max(1, maxFitW / Math.max(1, baseDrawWAtScale1));
+    const maxCanvasWidthInches = Math.max(0.5, maxFitW / pxPerWidthInch);
+    const maxCanvasCustomScale = Math.max(
+      1,
+      maxFitW / Math.max(1, safeWidthInches * Math.max(0.001, pxPerWidthInchAtScale1))
+    );
 
     // Constrain design size only to the total mockup canvas dimensions (not the apparel template)
     const maxW = w;

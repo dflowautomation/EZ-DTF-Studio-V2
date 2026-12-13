@@ -140,7 +140,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const activeSizeSpec = getGarmentSizeSpec(garmentFit, garmentSize);
   const effectiveChestInches = activeSizeSpec.chestInches + chestOffsetInches;
 
-  const minDisplayWidth = unit === 'cm' ? 5.0 : 2;
+  const minDisplayWidth = unit === 'cm' ? 1.3 : 0.5;
   const stepDisplayWidth = unit === 'cm' ? 0.5 : 0.25;
   const displayWidthVal = Number(
     inchesToUnit(widthInches, unit).toFixed(unit === 'cm' ? 1 : 2)
@@ -157,7 +157,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const commitWidthDraft = () => {
     const v = parseFloat(widthDraft);
     if (Number.isFinite(v)) {
-      const clampedInches = Math.max(2, unitToInches(v, unit));
+      const clampedInches = Math.max(0.5, unitToInches(v, unit));
       onChangeWidthInches(clampedInches);
       setWidthDraft(
         String(Number(inchesToUnit(clampedInches, unit).toFixed(unit === 'cm' ? 1 : 2)))
@@ -316,8 +316,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <div
                   key={design.id}
                   className={`w-full rounded-lg border transition-colors flex items-center gap-1 ${selected
-                      ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
                     }`}
                 >
                   <button
@@ -393,8 +393,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           onClick={() => onOpenPrepTool('ai-edit')}
           data-tooltip="Edit the full design or a masked region with your own Gemini or OpenRouter API key"
           className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${activePrepTool === 'ai-edit'
-              ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-              : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
+            ? 'bg-[#2563EB] border-[#3B82F6] text-white'
+            : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
             }`}
         >
           <span className="inline-flex items-center gap-2 min-w-0">
@@ -404,8 +404,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <span className="inline-flex items-center gap-1.5 shrink-0">
             <span
               className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${activePrepTool === 'ai-edit'
-                  ? 'bg-white/20 text-white'
-                  : isByokConfigured
+                ? 'bg-white/20 text-white'
+                : isByokConfigured
                   ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
                   : 'bg-amber-500/15 text-amber-500 border border-amber-500/30'
                 }`}
@@ -466,8 +466,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               data-tooltip="Pick any custom background color to test design contrast"
               onClick={() => bgColorPickerRef.current?.click()}
               className={`h-8 rounded-md border transition-all cursor-pointer ${canvasBgPreset === 'custom'
-                  ? 'ring-2 ring-[#38BDF8] border-[#38BDF8] scale-[1.03]'
-                  : 'border-[var(--border-strong)] hover:border-[#3B82F6]/70'
+                ? 'ring-2 ring-[#38BDF8] border-[#38BDF8] scale-[1.03]'
+                : 'border-[var(--border-strong)] hover:border-[#3B82F6]/70'
                 }`}
               style={{
                 background:
@@ -530,8 +530,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 data-tooltip="Select white as the flatten background color"
                 onClick={() => setFlattenChoice('white')}
                 className={`w-6 h-6 rounded border cursor-pointer bg-white ${flattenChoice === 'white'
-                    ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
-                    : 'border-neutral-400/60'
+                  ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
+                  : 'border-neutral-400/60'
                   }`}
               />
               <button
@@ -540,8 +540,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 data-tooltip="Select black as the flatten background color"
                 onClick={() => setFlattenChoice('black')}
                 className={`w-6 h-6 rounded border cursor-pointer bg-black ${flattenChoice === 'black'
-                    ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
-                    : 'border-neutral-500/70'
+                  ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
+                  : 'border-neutral-500/70'
                   }`}
               />
               <button
@@ -553,8 +553,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   flattenColorPickerRef.current?.click();
                 }}
                 className={`w-6 h-6 rounded border cursor-pointer ${flattenChoice === 'custom'
-                    ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
-                    : 'border-[var(--border-strong)]'
+                  ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
+                  : 'border-[var(--border-strong)]'
                   }`}
                 style={{
                   background:
@@ -580,8 +580,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 data-tooltip="Keep transparency without adding a solid backing color"
                 onClick={() => setFlattenChoice('none')}
                 className={`w-6 h-6 rounded border cursor-pointer bg-transparency-grid ${flattenChoice === 'none'
-                    ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
-                    : 'border-[var(--border-strong)]'
+                  ? 'ring-2 ring-[#38BDF8] border-[#38BDF8]'
+                  : 'border-[var(--border-strong)]'
                   }`}
               />
             </div>
@@ -687,8 +687,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 onClick={() => onOpenPrepTool(item.id)}
                 data-tooltip={item.tip}
                 className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-45 ${item.active
-                    ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-                    : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--border-hover)]'
+                  ? 'bg-[#2563EB] border-[#3B82F6] text-white'
+                  : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--border-hover)]'
                   }`}
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
@@ -701,8 +701,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   {item.badge && (
                     <span
                       className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${item.active
-                          ? 'bg-white/20 text-white'
-                          : 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                        ? 'bg-white/20 text-white'
+                        : 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
                         }`}
                     >
                       {item.badge}
@@ -735,8 +735,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             onClick={() => onChangeVariation('white')}
             data-tooltip="Optimize separation and knockout for light garments"
             className={`py-2 px-3 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${variation === 'white'
-                ? 'bg-[#2563EB] text-white'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              ? 'bg-[#2563EB] text-white'
+              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
           >
             <span
@@ -750,8 +750,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             onClick={() => onChangeVariation('black')}
             data-tooltip="Optimize ink contrast and halftone knockout for dark garments"
             className={`py-2 px-3 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${variation === 'black'
-                ? 'bg-[#2563EB] text-white'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              ? 'bg-[#2563EB] text-white'
+              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
           >
             <span
@@ -788,8 +788,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     data-tooltip={`Use ${profile.label} automatic color & halftone separation`}
                     onClick={() => onChangeDesignKind(profile.id)}
                     className={`py-1.5 px-2 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${active
-                        ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                       }`}
                   >
                     {profile.label}
@@ -842,8 +842,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     })
                   }
                   className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${active
-                      ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
+                    ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                     }`}
                 >
                   <div className="flex items-center justify-between text-xs font-medium">
@@ -902,8 +902,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   data-tooltip={`Use ${opt.label} separation on dark shirts`}
                   onClick={() => onChangeSettings({ blackShirtIllustrationStyle: opt.id })}
                   className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${active
-                      ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
+                    ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                     }`}
                 >
                   <div className="flex items-center justify-between text-xs font-medium">
@@ -966,8 +966,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     })
                   }
                   className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${active
-                      ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
+                    ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                     }`}
                 >
                   <div className="flex items-center justify-between text-xs font-medium">
@@ -1046,8 +1046,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       }
                       onClick={() => onChangeGarmentFit(opt.id)}
                       className={`py-1.5 px-2 rounded text-xs transition-colors whitespace-nowrap cursor-pointer ${selected
-                          ? 'bg-[#2563EB] text-white font-medium'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[#2563EB] text-white font-medium'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                         }`}
                     >
                       {opt.label}
@@ -1061,7 +1061,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] mb-1.5">
                 <span>Apparel Size (XS–3XL)</span>
                 <span className="font-mono-tabular text-[var(--text-secondary)]">
-                  {garmentSize} · {formatCompactLength(activeSizeSpec.printWidthInches, unit)}
+                  {garmentSize} · {formatCompactLength(effectiveChestInches, unit)}×{formatCompactLength(activeSizeSpec.lengthInches, unit)}
                 </span>
               </div>
               <div className="space-y-1">
@@ -1076,13 +1076,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         data-tooltip={`Set size ${sz} (${formatLength(spec.chestInches + chestOffsetInches, unit, 1, 1)} × ${formatLength(spec.lengthInches, unit, 1, 1)} shirt · ${formatCompactLength(spec.printWidthInches, unit)} print)`}
                         onClick={() => onChangeGarmentSize(sz)}
                         className={`py-1.5 px-1 rounded-md border text-center transition-colors cursor-pointer ${selected
-                            ? 'bg-[var(--bg-selected)] border-[#3B82F6] text-[var(--text-primary)]'
-                            : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
+                          ? 'bg-[var(--bg-selected)] border-[#3B82F6] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                           }`}
                       >
                         <div className="text-xs font-semibold leading-tight">{sz}</div>
-                        <div className="text-[10px] font-mono-tabular text-[var(--text-muted)] mt-0.5">
-                          {formatCompactLength(spec.printWidthInches, unit)}
+                        <div className="text-[9.5px] font-mono-tabular text-[var(--text-muted)] mt-0.5 whitespace-nowrap">
+                          {formatCompactLength(spec.chestInches + chestOffsetInches, unit)}×{formatCompactLength(spec.lengthInches, unit)}
                         </div>
                       </button>
                     );
@@ -1099,13 +1099,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         data-tooltip={`Set size ${sz} (${formatLength(spec.chestInches + chestOffsetInches, unit, 1, 1)} × ${formatLength(spec.lengthInches, unit, 1, 1)} shirt · ${formatCompactLength(spec.printWidthInches, unit)} print)`}
                         onClick={() => onChangeGarmentSize(sz)}
                         className={`py-1.5 px-1 rounded-md border text-center transition-colors cursor-pointer ${selected
-                            ? 'bg-[var(--bg-selected)] border-[#3B82F6] text-[var(--text-primary)]'
-                            : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
+                          ? 'bg-[var(--bg-selected)] border-[#3B82F6] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                           }`}
                       >
                         <div className="text-xs font-semibold leading-tight">{sz}</div>
-                        <div className="text-[10px] font-mono-tabular text-[var(--text-muted)] mt-0.5">
-                          {formatCompactLength(spec.printWidthInches, unit)}
+                        <div className="text-[9.5px] font-mono-tabular text-[var(--text-muted)] mt-0.5 whitespace-nowrap">
+                          {formatCompactLength(spec.chestInches + chestOffsetInches, unit)}×{formatCompactLength(spec.lengthInches, unit)}
                         </div>
                       </button>
                     );
@@ -1145,8 +1145,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     data-tooltip={`Set print width to ${formatCompactLength(preset.width, unit)} for ${preset.label.toLowerCase()}`}
                     onClick={() => onChangeWidthInches(preset.width)}
                     className={`px-2.5 py-1.5 rounded-md border text-left transition-colors cursor-pointer ${isActive
-                        ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
-                        : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
+                      ? 'bg-[var(--bg-selected)] border-[#3B82F6]/70 text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                       }`}
                   >
                     <div className="text-[11px] font-medium whitespace-nowrap">{preset.label}</div>
@@ -1179,7 +1179,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 const v = parseFloat(e.target.value);
                 if (Number.isFinite(v)) {
                   const inVal = unitToInches(v, unit);
-                  if (inVal >= 2) {
+                  if (inVal >= 0.5) {
                     onChangeWidthInches(inVal);
                   }
                 }
