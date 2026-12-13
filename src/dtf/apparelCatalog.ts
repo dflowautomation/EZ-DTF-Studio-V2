@@ -8,12 +8,12 @@ import {
   type MeasurementUnit,
 } from './types';
 
-const APPAREL_IMAGES = import.meta.glob('/src/assets/images/*.jpg', {
-  eager: true,
-  import: 'default',
-}) as Record<string, string>;
+  const APPAREL_IMAGES = import.meta.glob('/src/assets/images/*.webp', {
+    eager: true,
+    import: 'default',
+  }) as Record<string, string>;
 
-function apparelImg(filename: string): string {
+  function apparelImg(filename: string): string {
   const key = `/src/assets/images/${filename}`;
   return APPAREL_IMAGES[key] ?? key;
 }
@@ -164,7 +164,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 0,
-    whiteImageUrl: apparelImg('tshirt_blank_white_front_1796873979234.jpg'),
+    whiteImageUrl: apparelImg('tshirt_blank_white_front_1796873979234.webp'),
     torsoWidthNorm: 0.56,
     torsoInches: 20.0,
     placements: ['full-front', 'left-chest', 'full-back', 'left-sleeve', 'right-sleeve', 'oversized'],
@@ -179,7 +179,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.48,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: apparelImg('apparel_tshirt_back_white_1796877197089.jpg'),
+        imageUrl: apparelImg('apparel_tshirt_back_white_1796877197089.webp'),
       },
       'left-sleeve': {
         centerX: 0.515,
@@ -189,7 +189,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.185,
         isSleeve: true,
-        imageUrl: apparelImg('apparel_tshirt_side_white_1796877445041.jpg'),
+        imageUrl: apparelImg('apparel_tshirt_side_white_1796877445041.webp'),
       },
       'right-sleeve': {
         centerX: 0.485,
@@ -200,7 +200,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.185,
         isSleeve: true,
         flipX: true,
-        imageUrl: apparelImg('apparel_tshirt_side_white_1796877445041.jpg'),
+        imageUrl: apparelImg('apparel_tshirt_side_white_1796877445041.webp'),
       },
       oversized: { centerX: 0.5, centerY: 0.475, maxWidth: 0.52, maxHeight: 0.5, scaleFactor: 1.0 },
     },
@@ -214,7 +214,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 1.5,
-    whiteImageUrl: apparelImg('apparel_hoodie_white_1796876341888.jpg'),
+    whiteImageUrl: apparelImg('apparel_hoodie_white_1796876341888.webp'),
     torsoWidthNorm: 0.52,
     torsoInches: 21.5,
     placements: ['full-front', 'left-chest', 'full-back', 'left-sleeve', 'right-sleeve', 'oversized'],
@@ -229,7 +229,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.36,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: apparelImg('apparel_hoodie_back_white_1796877184270.jpg'),
+        imageUrl: apparelImg('apparel_hoodie_back_white_1796877184270.webp'),
       },
       'left-sleeve': {
         centerX: 0.515,
@@ -239,7 +239,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.175,
         isSleeve: true,
-        imageUrl: apparelImg('apparel_hoodie_side_white_1796877446487.jpg'),
+        imageUrl: apparelImg('apparel_hoodie_side_white_1796877446487.webp'),
       },
       'right-sleeve': {
         centerX: 0.485,
@@ -250,7 +250,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.175,
         isSleeve: true,
         flipX: true,
-        imageUrl: apparelImg('apparel_hoodie_side_white_1796877446487.jpg'),
+        imageUrl: apparelImg('apparel_hoodie_side_white_1796877446487.webp'),
       },
       oversized: { centerX: 0.5, centerY: 0.495, maxWidth: 0.46, maxHeight: 0.29, scaleFactor: 1.0 },
     },
@@ -265,7 +265,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 0,
-    whiteImageUrl: apparelImg('apparel_longsleeve_white_1796876342692.jpg'),
+    whiteImageUrl: apparelImg('apparel_longsleeve_white_1796876342692.webp'),
     torsoWidthNorm: 0.52,
     torsoInches: 20.0,
     placements: ['full-front', 'left-chest', 'full-back', 'left-sleeve', 'right-sleeve', 'oversized'],
@@ -280,7 +280,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.47,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: apparelImg('apparel_longsleeve_back_white_1796877184745.jpg'),
+        imageUrl: apparelImg('apparel_longsleeve_back_white_1796877184745.webp'),
       },
       'left-sleeve': {
         centerX: 0.51,
@@ -290,7 +290,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.17,
         isSleeve: true,
-        imageUrl: apparelImg('apparel_longsleeve_side_white_1796877447490.jpg'),
+        imageUrl: apparelImg('apparel_longsleeve_side_white_1796877447490.webp'),
       },
       'right-sleeve': {
         centerX: 0.49,
@@ -301,7 +301,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.17,
         isSleeve: true,
         flipX: true,
-        imageUrl: apparelImg('apparel_longsleeve_side_white_1796877447490.jpg'),
+        imageUrl: apparelImg('apparel_longsleeve_side_white_1796877447490.webp'),
       },
       oversized: { centerX: 0.5, centerY: 0.475, maxWidth: 0.49, maxHeight: 0.49, scaleFactor: 1.0 },
     },
@@ -315,7 +315,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 0,
-    whiteImageUrl: apparelImg('apparel_sleeveless_white_1796876342469.jpg'),
+    whiteImageUrl: apparelImg('apparel_sleeveless_white_1796876342469.webp'),
     torsoWidthNorm: 0.66,
     torsoInches: 20.5,
     placements: ['full-front', 'left-chest', 'full-back', 'left-side', 'right-side', 'oversized'],
@@ -330,7 +330,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.52,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: apparelImg('apparel_sleeveless_back_white_1796877187196.jpg'),
+        imageUrl: apparelImg('apparel_sleeveless_back_white_1796877187196.webp'),
       },
       'left-side': {
         centerX: 0.505,
@@ -340,7 +340,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.28,
         isSleeve: true,
-        imageUrl: apparelImg('apparel_sleeveless_side_white_1796877449506.jpg'),
+        imageUrl: apparelImg('apparel_sleeveless_side_white_1796877449506.webp'),
       },
       'right-side': {
         centerX: 0.495,
@@ -351,7 +351,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.28,
         isSleeve: true,
         flipX: true,
-        imageUrl: apparelImg('apparel_sleeveless_side_white_1796877449506.jpg'),
+        imageUrl: apparelImg('apparel_sleeveless_side_white_1796877449506.webp'),
       },
       oversized: { centerX: 0.5, centerY: 0.5, maxWidth: 0.58, maxHeight: 0.54, scaleFactor: 1.0 },
     },
@@ -365,7 +365,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 0.5,
-    whiteImageUrl: apparelImg('apparel_jersey_white_1796876344817.jpg'),
+    whiteImageUrl: apparelImg('apparel_jersey_white_1796876344817.webp'),
     torsoWidthNorm: 0.66,
     torsoInches: 21.0,
     placements: ['full-front', 'left-chest', 'full-back', 'left-side', 'right-side', 'oversized'],
@@ -380,7 +380,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.52,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: apparelImg('apparel_jersey_back_white_1796877188305.jpg'),
+        imageUrl: apparelImg('apparel_jersey_back_white_1796877188305.webp'),
       },
       'left-side': {
         centerX: 0.515,
@@ -390,7 +390,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.25,
         isSleeve: true,
-        imageUrl: apparelImg('apparel_jersey_side_white_1796877450720.jpg'),
+        imageUrl: apparelImg('apparel_jersey_side_white_1796877450720.webp'),
       },
       'right-side': {
         centerX: 0.485,
@@ -401,7 +401,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.25,
         isSleeve: true,
         flipX: true,
-        imageUrl: apparelImg('apparel_jersey_side_white_1796877450720.jpg'),
+        imageUrl: apparelImg('apparel_jersey_side_white_1796877450720.webp'),
       },
       oversized: { centerX: 0.5, centerY: 0.515, maxWidth: 0.58, maxHeight: 0.52, scaleFactor: 1.0 },
     },
@@ -415,7 +415,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     category: 'tops',
     supportsSizing: true,
     chestOffsetInches: 0,
-    whiteImageUrl: apparelImg('apparel_polo_white_1796876344028.jpg'),
+    whiteImageUrl: apparelImg('apparel_polo_white_1796876344028.webp'),
     torsoWidthNorm: 0.56,
     torsoInches: 20.0,
     placements: ['left-chest', 'full-front', 'full-back', 'left-sleeve', 'right-sleeve'],
@@ -430,7 +430,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.47,
         scaleFactor: 1.0,
         isBackView: true,
-        imageUrl: apparelImg('apparel_polo_back_white_1796877189659.jpg'),
+        imageUrl: apparelImg('apparel_polo_back_white_1796877189659.webp'),
       },
       'left-sleeve': {
         centerX: 0.525,
@@ -440,7 +440,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 1.0,
         fixedWidthNorm: 0.18,
         isSleeve: true,
-        imageUrl: apparelImg('apparel_polo_side_white_1796877448763.jpg'),
+        imageUrl: apparelImg('apparel_polo_side_white_1796877448763.webp'),
       },
       'right-sleeve': {
         centerX: 0.475,
@@ -451,7 +451,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         fixedWidthNorm: 0.18,
         isSleeve: true,
         flipX: true,
-        imageUrl: apparelImg('apparel_polo_side_white_1796877448763.jpg'),
+        imageUrl: apparelImg('apparel_polo_side_white_1796877448763.webp'),
       },
     },
     backConvert: {
@@ -479,7 +479,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
     label: 'Cap',
     category: 'headwear',
     supportsSizing: false,
-    whiteImageUrl: apparelImg('apparel_cap_white_1796876345228.jpg'),
+    whiteImageUrl: apparelImg('apparel_cap_white_1796876345228.webp'),
     torsoWidthNorm: 0.62,
     torsoInches: 7.5,
     placements: ['front-panel', 'cap-left', 'cap-right', 'cap-back'],
@@ -501,7 +501,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 0.45,
         fixedWidthNorm: 0.24,
         rotationDeg: 6,
-        imageUrl: apparelImg('apparel_cap_left_white_1796876893634.jpg'),
+        imageUrl: apparelImg('apparel_cap_left_white_1796876893634.webp'),
       },
       'cap-right': {
         centerX: 0.385,
@@ -511,7 +511,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         scaleFactor: 0.45,
         fixedWidthNorm: 0.24,
         rotationDeg: -6,
-        imageUrl: apparelImg('apparel_cap_right_white_1796876896261.jpg'),
+        imageUrl: apparelImg('apparel_cap_right_white_1796876896261.webp'),
       },
       'cap-back': {
         centerX: 0.5,
@@ -520,7 +520,7 @@ export const APPAREL_CATALOG: ApparelSpec[] = [
         maxHeight: 0.15,
         scaleFactor: 0.5,
         fixedWidthNorm: 0.29,
-        imageUrl: apparelImg('apparel_cap_back_white_1796876894807.jpg'),
+        imageUrl: apparelImg('apparel_cap_back_white_1796876894807.webp'),
       },
     },
   },
