@@ -1469,34 +1469,68 @@ export default function App() {
   }, [activeDesign, activeHistory.future, showToast]);
 
   useEffect(() => {
+    const NON_TEXT_INPUT_TYPES = new Set(['range', 'checkbox', 'radio', 'button', 'color', 'file']);
     const onUndoRedoKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
+      if (target) {
+        if (target.isContentEditable || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') {
+          return;
+        }
+        if (
+          target.tagName === 'INPUT' &&
+          !NON_TEXT_INPUT_TYPES.has((target as HTMLInputElement).type.toLowerCase())
+        ) {
+          return;
+        }
       }
-      const key = e.key.toLowerCase();
-      if (key === 'z' && !e.shiftKey) {
+      const isZ = e.code === 'KeyZ' || e.key.toLowerCase() === 'z';
+      const isY = e.code === 'KeyY' || e.key.toLowerCase() === 'y';
+      if (isZ && !e.shiftKey) {
+        if (prepInteractive.activeTool === 'eraser' && prepInteractive.eraserStrokes.length > 0) {
+          e.preventDefault();
+          setPrepInteractive((prev) => ({
+            ...prev,
+            eraserStrokes: prev.eraserStrokes.slice(0, -1),
+          }));
+          showToast('Undid last eraser stroke');
+          return;
+        }
+        if (
+          prepInteractive.activeTool === 'add-halftone' &&
+          prepInteractive.addHalftoneStrokes.length > 0
+        ) {
+          e.preventDefault();
+          setPrepInteractive((prev) => ({
+            ...prev,
+            addHalftoneStrokes: prev.addHalftoneStrokes.slice(0, -1),
+          }));
+          showToast('Undid last halftone stroke');
+          return;
+        }
         if (activeHistory.past.length > 0) {
           e.preventDefault();
           handleUndoPrep();
         }
-      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+      } else if ((isZ && e.shiftKey) || isY) {
         if (activeHistory.future.length > 0) {
           e.preventDefault();
           handleRedoPrep();
         }
       }
     };
-    window.addEventListener('keydown', onUndoRedoKeyDown);
-    return () => window.removeEventListener('keydown', onUndoRedoKeyDown);
-  }, [activeHistory.past.length, activeHistory.future.length, handleUndoPrep, handleRedoPrep]);
+    window.addEventListener('keydown', onUndoRedoKeyDown, true);
+    return () => window.removeEventListener('keydown', onUndoRedoKeyDown, true);
+  }, [
+    activeHistory.past.length,
+    activeHistory.future.length,
+    handleUndoPrep,
+    handleRedoPrep,
+    prepInteractive.activeTool,
+    prepInteractive.eraserStrokes.length,
+    prepInteractive.addHalftoneStrokes.length,
+    showToast,
+  ]);
 
   const handleFlattenToColor = useCallback(
     (hexColor: string | null) => {
@@ -2081,7 +2115,7 @@ export default function App() {
               disabled={!activeDesign || activeHistory.future.length === 0}
               onClick={handleRedoPrep}
               aria-label="Redo artwork edit"
-              data-tooltip="Redo artwork edit (Ctrl+Y)"
+              data-tooltip="Redo artwork edit (Ctrl+Shift+Z)"
               className="h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-btn-hover)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
             >
               <Redo2 className="w-4 h-4" />
