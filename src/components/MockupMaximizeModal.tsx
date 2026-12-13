@@ -279,12 +279,12 @@ export const MockupMaximizeModal: React.FC<MockupMaximizeModalProps> = ({
     el.scrollTop = Math.max(0, pending.ry * el.scrollHeight - el.clientHeight / 2);
   }, [modalZoom]);
 
-  // Support Ctrl/Cmd + mouse wheel zoom on the modal canvas without hijacking normal scroll
+  // Support direct mouse wheel zoom in/out on the maximized modal canvas
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (e.deltaY === 0) return;
       e.preventDefault();
       const delta = e.deltaY < 0 ? MOCKUP_ZOOM_STEP : -MOCKUP_ZOOM_STEP;
       updateModalZoom((prev) => prev + delta);

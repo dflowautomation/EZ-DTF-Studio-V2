@@ -246,7 +246,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     }
   }, [zoomByVariation]);
 
-  // Support Ctrl/Cmd + mouse wheel zoom on each garment window without hijacking normal scroll
+  // Support direct mouse wheel zoom in/out inside each garment mockup window
   useEffect(() => {
     const cleanups: Array<() => void> = [];
     for (const [v, el] of [
@@ -255,7 +255,7 @@ export const MockupPreviewStage: React.FC<MockupPreviewStageProps> = ({
     ]) {
       if (!el) continue;
       const onWheel = (e: WheelEvent) => {
-        if (!e.ctrlKey && !e.metaKey) return;
+        if (e.deltaY === 0) return;
         e.preventDefault();
         const delta = e.deltaY < 0 ? MOCKUP_ZOOM_STEP : -MOCKUP_ZOOM_STEP;
         setVariationZoom(v, (prev) => prev + delta);

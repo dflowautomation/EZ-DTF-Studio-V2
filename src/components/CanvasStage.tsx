@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronsLeftRight, Download, FileStack, Search } from 'lucide-react';
 import { rgbToHex } from '../dtf/prepEngine';
 import {
@@ -58,6 +58,10 @@ const ZOOM_LEVELS = [
   { id: '250', label: '250%', value: 2.5 },
   { id: '400', label: '400%', value: 4.0 },
 ] as const;
+
+const STUDIO_MIN_ZOOM = 1;
+const STUDIO_MAX_ZOOM = 5;
+const STUDIO_WHEEL_ZOOM_STEP = 0.25;
 
 /** Draws an offscreen source canvas cleanly onto a visible React canvas element. */
 const CanvasMirror: React.FC<{
@@ -221,6 +225,12 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     canScrollY: boolean;
   } | null>(null);
   const draggingCompareRef = useRef<boolean>(false);
+  const pendingZoomAnchorRef = useRef<{
+    rx: number;
+    ry: number;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
   const pendingMovePatchRef = useRef<Partial<PrepInteractiveState> | null>(null);
   const moveRafRef = useRef<number | null>(null);
 
@@ -250,6 +260,45 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     panDragRef.current = null;
     setIsPanDragging(false);
   }, [zoom, designName, workspaceTab]);
+
+  useLayoutEffect(() => {
+    const pending = pendingZoomAnchorRef.current;
+    if (!pending) return;
+    pendingZoomAnchorRef.current = null;
+    const el = studioViewportRef.current;
+    if (!el) return;
+    el.scrollLeft = Math.max(0, pending.rx * el.scrollWidth - pending.offsetX);
+    el.scrollTop = Math.max(0, pending.ry * el.scrollHeight - pending.offsetY);
+  }, [zoom]);
+
+  useEffect(() => {
+    const el = studioViewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const offsetX = e.clientX - rect.left;
+      const offsetY = e.clientY - rect.top;
+      if (el.scrollWidth > 0 && el.scrollHeight > 0) {
+        pendingZoomAnchorRef.current = {
+          rx: (el.scrollLeft + offsetX) / el.scrollWidth,
+          ry: (el.scrollTop + offsetY) / el.scrollHeight,
+          offsetX,
+          offsetY,
+        };
+      }
+      const delta = e.deltaY < 0 ? STUDIO_WHEEL_ZOOM_STEP : -STUDIO_WHEEL_ZOOM_STEP;
+      setZoom((prev) =>
+        Math.max(
+          STUDIO_MIN_ZOOM,
+          Math.min(STUDIO_MAX_ZOOM, Math.round((prev + delta) * 100) / 100)
+        )
+      );
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [workspaceTab]);
 
   useEffect(() => {
     if (!isPanDragging) return;
@@ -1377,6 +1426,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 {z.label}
               </button>
             ))}
+            {!ZOOM_LEVELS.some((z) => z.value === zoom) && (
+              <span className="px-2 py-1 rounded text-xs font-mono-tabular bg-[var(--bg-active)] text-[var(--text-primary)] whitespace-nowrap">
+                {Math.round(zoom * 100)}%
+              </span>
+            )}
           </div>
 
           <button
