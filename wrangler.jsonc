@@ -16,12 +16,6 @@
 			"database_name": "ez-dtf-studio-auth",
 			"database_id": "a95e2104-a7ba-429a-8149-6c50802d397c",
 			"migrations_dir": "migrations"
-		},
-		{
-			"binding": "ez_dtf_studio_auth",
-			"database_name": "ez-dtf-studio-auth",
-			"database_id": "a95e2104-a7ba-429a-8149-6c50802d397c",
-			"remote": true
 		}
 	],
 	"vars": {
