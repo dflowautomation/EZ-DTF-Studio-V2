@@ -28,6 +28,7 @@ interface LoginScreenProps {
   theme: AppTheme;
   onChangeTheme: (theme: AppTheme) => void;
   onAuthenticated: (user: AuthUser) => void;
+  onNavigate?: (path: string) => void;
 }
 
 function formatLoginError(err: unknown): string {
@@ -64,6 +65,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   theme,
   onChangeTheme,
   onAuthenticated,
+  onNavigate,
 }) => {
   const emailId = useId();
   const passwordId = useId();
@@ -156,6 +158,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
   const busy = submitting || googleLoading;
 
+  const handleLegalLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
+    if (!onNavigate || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    onNavigate(path);
+  };
+
   return (
     <div className="min-h-[100dvh] w-full bg-[var(--bg-app)] text-[var(--text-primary)] overflow-y-auto flex flex-col">
       {/* Top Bar with Theme Toggle */}
@@ -172,7 +182,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       </div>
 
       {/* Centered Subscriber Sign-In Card */}
-      <div className="flex-1 flex items-center justify-center px-4 pb-8 pt-2">
+      <div className="flex-1 flex flex-col items-center justify-center px-4 pb-8 pt-2">
         <div className="w-full max-w-[400px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] shadow-2xl overflow-hidden">
           <div className="p-6 sm:p-7 space-y-5">
             {/* Brand Lockup */}
@@ -328,6 +338,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <ShieldCheck className="w-3.5 h-3.5 text-[#3B82F6] shrink-0" />
             <span>Active subscribers only · Public sign-up is disabled</span>
           </div>
+        </div>
+
+        {/* Legal Links */}
+        <div className="mt-4 flex items-center justify-center gap-3 text-[11px] text-[var(--text-muted)]">
+          <a
+            href="/privacy"
+            onClick={(e) => handleLegalLinkClick(e, '/privacy')}
+            className="hover:text-[var(--text-primary)] hover:underline transition-colors"
+          >
+            Privacy Policy
+          </a>
+          <span aria-hidden="true" className="text-[var(--border-strong)]">
+            &middot;
+          </span>
+          <a
+            href="/terms"
+            onClick={(e) => handleLegalLinkClick(e, '/terms')}
+            className="hover:text-[var(--text-primary)] hover:underline transition-colors"
+          >
+            Terms of Service
+          </a>
         </div>
       </div>
     </div>

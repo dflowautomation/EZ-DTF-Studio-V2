@@ -16,6 +16,7 @@ import {
 import { ButtonHoverTooltip } from './components/ButtonHoverTooltip';
 import { CanvasStage } from './components/CanvasStage';
 import { LeftSidebar } from './components/LeftSidebar';
+import { LegalPage, resolveLegalRoute, type LegalPageType } from './components/LegalPage';
 import { LoginScreen } from './components/LoginScreen';
 import { MockupPreviewStage } from './components/MockupPreviewStage';
 import { PrepToolPopover } from './components/PrepToolPopover';
@@ -152,7 +153,37 @@ export default function App() {
   const [authConfig, setAuthConfig] = useState<AuthConfigResponse | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [legalPage, setLegalPage] = useState<LegalPageType | null>(() =>
+    resolveLegalRoute(window.location.pathname)
+  );
   const lastAuthVerifyRef = useRef<number>(0);
+
+  const navigateToPath = useCallback((path: string) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    setLegalPage(resolveLegalRoute(path));
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setLegalPage(resolveLegalRoute(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.title =
+      legalPage === 'privacy'
+        ? 'Privacy Policy — EZ DTF Studio'
+        : legalPage === 'terms'
+          ? 'Terms of Service — EZ DTF Studio'
+          : 'EZ DTF Studio';
+  }, [legalPage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -241,6 +272,18 @@ export default function App() {
     setAuthStatus('unauthenticated');
   }, []);
 
+  if (legalPage !== null) {
+    return (
+      <LegalPage
+        page={legalPage}
+        theme={theme}
+        onChangeTheme={setTheme}
+        isAuthenticated={authStatus === 'authenticated'}
+        onNavigate={navigateToPath}
+      />
+    );
+  }
+
   if (authStatus === 'checking') {
     return (
       <div className="min-h-[100dvh] w-full bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col items-center justify-center gap-3 p-4">
@@ -274,6 +317,7 @@ export default function App() {
         theme={theme}
         onChangeTheme={setTheme}
         onAuthenticated={handleAuthenticated}
+        onNavigate={navigateToPath}
       />
     );
   }

@@ -673,6 +673,34 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                 </span>
               </div>
             </div>
+
+            {/* 5. Legal Links */}
+            <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+              <span>Legal</span>
+              <div className="inline-flex items-center gap-2.5">
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#3B82F6] hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Privacy Policy</span>
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </a>
+                <span aria-hidden="true" className="text-[var(--border-strong)]">
+                  &middot;
+                </span>
+                <a
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#3B82F6] hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Terms of Service</span>
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </a>
+              </div>
+            </div>
           </div>
         </div>
       )}
