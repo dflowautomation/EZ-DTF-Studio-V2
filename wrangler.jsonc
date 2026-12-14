@@ -1,26 +1,36 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "ez-dtf-studio-v2",
-  "main": "worker/index.ts",
-  "compatibility_date": "2026-01-01",
-  "assets": {
-    "directory": "./dist",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "ez-dtf-studio-auth",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
-      "migrations_dir": "migrations"
-    }
-  ],
-  "vars": {
-    "APP_ORIGIN": "https://ez-dtf-studio-v2.donatello0214.workers.dev",
-    "SESSION_TTL_DAYS": "30"
-  },
-  "triggers": {
-    "crons": ["0 3 * * *"]
-  }
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "ez-dtf-studio-v2",
+	"main": "worker/index.ts",
+	"compatibility_date": "2026-01-01",
+	"assets": {
+		"directory": "./dist",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": [
+			"/api/*"
+		]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "ez-dtf-studio-auth",
+			"database_id": "a95e2104-a7ba-429a-8149-6c50802d397c",
+			"migrations_dir": "migrations"
+		},
+		{
+			"binding": "ez_dtf_studio_auth",
+			"database_name": "ez-dtf-studio-auth",
+			"database_id": "a95e2104-a7ba-429a-8149-6c50802d397c",
+			"remote": true
+		}
+	],
+	"vars": {
+		"APP_ORIGIN": "https://ez-dtf-studio-v2.donatello0214.workers.dev",
+		"SESSION_TTL_DAYS": "30"
+	},
+	"triggers": {
+		"crons": [
+			"0 3 * * *"
+		]
+	}
 }
