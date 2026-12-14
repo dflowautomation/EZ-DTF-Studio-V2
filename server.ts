@@ -11,6 +11,10 @@ import {
   ThinkingLevel,
   type Part,
 } from '@google/genai';
+import { getAuthConfig } from './server/auth/config.ts';
+import type { AuthenticatedRequest } from './server/auth/middleware.ts';
+import { createAuthRouters } from './server/auth/routes.ts';
+import { SqliteAuthStore } from './server/auth/sqliteStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -535,16 +539,19 @@ function attachAbortController(_req: Request, res: Response): AbortController {
 
 function aiGuardMiddleware(req: Request, res: Response, next: NextFunction) {
   const now = Date.now();
-  const ip = req.ip || req.socket.remoteAddress || 'unknown';
-  const prev = aiRateLog.get(ip) ?? [];
+  const authReq = req as AuthenticatedRequest;
+  const rateKey = authReq.authUser?.id
+    ? `user:${authReq.authUser.id}`
+    : req.ip || req.socket.remoteAddress || 'unknown';
+  const prev = aiRateLog.get(rateKey) ?? [];
   const recent = prev.filter((ts) => now - ts < AI_RATE_WINDOW_MS);
   if (recent.length >= AI_RATE_MAX_REQUESTS) {
-    aiRateLog.set(ip, recent);
+    aiRateLog.set(rateKey, recent);
     res.status(429).json({ error: 'Too many AI requests. Please wait a few minutes and try again.' });
     return;
   }
   recent.push(now);
-  aiRateLog.set(ip, recent);
+  aiRateLog.set(rateKey, recent);
   if (aiRateLog.size > 1000) {
     for (const [k, list] of aiRateLog.entries()) {
       if (list.every((ts) => now - ts >= AI_RATE_WINDOW_MS)) {
@@ -581,18 +588,41 @@ async function startServer() {
   }
   const PORT = rawPort;
   const HOST = process.env.HOST?.trim() || '127.0.0.1';
+  const authConfig = getAuthConfig(PORT);
+
+  if (authConfig.trustProxyHops > 0) {
+    app.set('trust proxy', authConfig.trustProxyHops);
+  }
 
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     next();
   });
 
-  app.use(express.json({ limit: '25mb' }));
+  const authStore = new SqliteAuthStore(authConfig.authDbPath);
+  const { authRouter, adminRouter, requireActiveUser, csrfOriginCheck } = createAuthRouters(
+    authStore,
+    authConfig
+  );
 
-  // Lightweight capability check (never exposes credentials)
-  app.get('/api/ai/status', (_req: Request, res: Response) => {
+  // Scope JSON body size limits cleanly per route group
+  app.use('/api/auth', express.json({ limit: '100kb' }), authRouter);
+  app.use('/api/admin', express.json({ limit: '100kb' }), adminRouter);
+  app.use('/api/ai', express.json({ limit: '25mb' }));
+
+  // Periodically prune expired/revoked sessions
+  const sessionPruneTimer = setInterval(() => {
+    void authStore.pruneExpiredSessions().catch((err) => {
+      console.error('Failed to prune expired sessions:', err);
+    });
+  }, 60 * 60 * 1000);
+  sessionPruneTimer.unref();
+
+  // Lightweight capability check (requires active subscriber/admin session)
+  app.get('/api/ai/status', requireActiveUser, (_req: Request, res: Response) => {
     const resolved = resolveAiProvider();
     res.json({
       configured: resolved.provider !== null,
@@ -601,7 +631,7 @@ async function startServer() {
   });
 
   // 1. AI Upscale
-  app.post('/api/ai/upscale', aiGuardMiddleware, async (req: Request, res: Response) => {
+  app.post('/api/ai/upscale', requireActiveUser, csrfOriginCheck, aiGuardMiddleware, async (req: Request, res: Response) => {
     const controller = attachAbortController(req, res);
     try {
       const parsed = parseDataUrl(req.body?.imageDataUrl);
@@ -756,7 +786,7 @@ async function startServer() {
   });
 
   // 2. AI Image Edit (Entire design OR Hard-Mask Region + optional up to 4 reference images)
-  app.post('/api/ai/edit', aiGuardMiddleware, async (req: Request, res: Response) => {
+  app.post('/api/ai/edit', requireActiveUser, csrfOriginCheck, aiGuardMiddleware, async (req: Request, res: Response) => {
     const controller = attachAbortController(req, res);
     try {
       const baseImg = parseDataUrl(req.body?.imageDataUrl);
@@ -893,7 +923,7 @@ async function startServer() {
   });
 
   // 3. AI Vector (Layered SVG generation via ImageTask.SVG_LAYERING)
-  app.post('/api/ai/vector', aiGuardMiddleware, async (req: Request, res: Response) => {
+  app.post('/api/ai/vector', requireActiveUser, csrfOriginCheck, aiGuardMiddleware, async (req: Request, res: Response) => {
     const controller = attachAbortController(req, res);
     try {
       const baseImg = parseDataUrl(req.body?.imageDataUrl);
@@ -982,7 +1012,7 @@ async function startServer() {
   });
 
   // 4. AI Background Remove (Transparent RGBA PNG cutout)
-  app.post('/api/ai/remove-bg', aiGuardMiddleware, async (req: Request, res: Response) => {
+  app.post('/api/ai/remove-bg', requireActiveUser, csrfOriginCheck, aiGuardMiddleware, async (req: Request, res: Response) => {
     const controller = attachAbortController(req, res);
     try {
       const baseImg = parseDataUrl(req.body?.imageDataUrl);
@@ -1072,7 +1102,11 @@ async function startServer() {
       res.status(400).json({ error: 'Malformed JSON request body.' });
       return;
     }
-    next(err);
+    console.error('[Unhandled Server Error]', err);
+    if (!res.headersSent && !res.writableEnded) {
+      res.status(500).json({ error: 'Internal server error.' });
+    }
+    void next;
   });
 
   if (process.env.NODE_ENV !== 'production') {
@@ -1109,8 +1143,23 @@ async function startServer() {
 
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}, shutting down EZ DTF Studio server...`);
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(1), 5000).unref();
+    clearInterval(sessionPruneTimer);
+    server.close(() => {
+      try {
+        authStore.close();
+      } catch {
+        // ignore close errors
+      }
+      process.exit(0);
+    });
+    setTimeout(() => {
+      try {
+        authStore.close();
+      } catch {
+        // ignore close errors
+      }
+      process.exit(1);
+    }, 5000).unref();
   };
   process.once('SIGINT', () => shutdown('SIGINT'));
   process.once('SIGTERM', () => shutdown('SIGTERM'));

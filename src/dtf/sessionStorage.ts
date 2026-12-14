@@ -16,9 +16,13 @@ import type {
 } from './types';
 
 const DB_NAME = 'ez-dtf-studio-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'sessions';
-const SESSION_KEY = 'last-session';
+const LEGACY_SESSION_KEY = 'last-session';
+
+function getSessionKey(userId: string): string {
+  return `session:${userId}`;
+}
 
 export interface PersistedDesignAsset {
   id: string;
@@ -39,7 +43,8 @@ export interface PersistedDesignAsset {
 }
 
 export interface PersistedStudioSession {
-  version: 1;
+  version: 2;
+  userId: string;
   savedAt: number;
   designs: PersistedDesignAsset[];
   activeDesignId: string;
@@ -84,6 +89,16 @@ function openSessionDb(): Promise<IDBDatabase | null> {
         const db = req.result;
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME);
+        } else {
+          // Purge legacy unowned 'last-session' key so guest drafts never leak across accounts
+          const tx = req.transaction;
+          if (tx) {
+            try {
+              tx.objectStore(STORE_NAME).delete(LEGACY_SESSION_KEY);
+            } catch {
+              // ignore cleanup errors
+            }
+          }
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -105,7 +120,11 @@ async function fetchUrlAsBlob(url: string): Promise<Blob | null> {
   }
 }
 
-export async function saveStudioSession(params: SaveStudioSessionParams): Promise<void> {
+export async function saveStudioSession(
+  userId: string,
+  params: SaveStudioSessionParams
+): Promise<void> {
+  if (!userId) return;
   try {
     const persistedDesigns: PersistedDesignAsset[] = [];
 
@@ -146,7 +165,8 @@ export async function saveStudioSession(params: SaveStudioSessionParams): Promis
     if (!db) return;
 
     const payload: PersistedStudioSession = {
-      version: 1,
+      version: 2,
+      userId,
       savedAt: Date.now(),
       designs: persistedDesigns,
       activeDesignId: params.activeDesignId,
@@ -166,7 +186,7 @@ export async function saveStudioSession(params: SaveStudioSessionParams): Promis
     await new Promise<void>((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put(payload, SESSION_KEY);
+        tx.objectStore(STORE_NAME).put(payload, getSessionKey(userId));
         tx.oncomplete = () => {
           db.close();
           resolve();
@@ -189,7 +209,8 @@ export async function saveStudioSession(params: SaveStudioSessionParams): Promis
   }
 }
 
-export async function loadStudioSession(): Promise<PersistedStudioSession | null> {
+export async function loadStudioSession(userId: string): Promise<PersistedStudioSession | null> {
+  if (!userId) return null;
   try {
     const db = await openSessionDb();
     if (!db) return null;
@@ -197,11 +218,17 @@ export async function loadStudioSession(): Promise<PersistedStudioSession | null
     return await new Promise<PersistedStudioSession | null>((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).get(SESSION_KEY);
+        const req = tx.objectStore(STORE_NAME).get(getSessionKey(userId));
         req.onsuccess = () => {
           const record = req.result as PersistedStudioSession | undefined;
           db.close();
-          if (record && record.version === 1 && Array.isArray(record.designs) && record.designs.length > 0) {
+          if (
+            record &&
+            record.version === 2 &&
+            record.userId === userId &&
+            Array.isArray(record.designs) &&
+            record.designs.length > 0
+          ) {
             resolve(record);
           } else {
             resolve(null);
@@ -225,7 +252,8 @@ export async function loadStudioSession(): Promise<PersistedStudioSession | null
   }
 }
 
-export async function clearStudioSession(): Promise<void> {
+export async function clearStudioSession(userId: string): Promise<void> {
+  if (!userId) return;
   try {
     const db = await openSessionDb();
     if (!db) return;
@@ -233,7 +261,7 @@ export async function clearStudioSession(): Promise<void> {
     await new Promise<void>((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).delete(SESSION_KEY);
+        tx.objectStore(STORE_NAME).delete(getSessionKey(userId));
         tx.oncomplete = () => {
           db.close();
           resolve();

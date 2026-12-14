@@ -4,10 +4,19 @@
  */
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileArchive, Maximize, Minimize, PanelLeft, Redo2, SlidersHorizontal, SplitSquareHorizontal, Undo2 } from 'lucide-react';
+import { FileArchive, Loader2, Maximize, Minimize, PanelLeft, Redo2, Shield, SlidersHorizontal, SplitSquareHorizontal, Undo2 } from 'lucide-react';
+import {
+  AuthApiError,
+  fetchAuthConfig,
+  fetchCurrentUser,
+  logoutSession,
+  type AuthConfigResponse,
+  type AuthUser,
+} from './auth/authClient';
 import { ButtonHoverTooltip } from './components/ButtonHoverTooltip';
 import { CanvasStage } from './components/CanvasStage';
 import { LeftSidebar } from './components/LeftSidebar';
+import { LoginScreen } from './components/LoginScreen';
 import { MockupPreviewStage } from './components/MockupPreviewStage';
 import { PrepToolPopover } from './components/PrepToolPopover';
 import type { DesignSpecSummary } from './components/PrintSpecsView';
@@ -92,6 +101,12 @@ const RipIntegrationModal = lazy(() =>
   }))
 );
 
+const AdminPanelModal = lazy(() =>
+  import('./components/AdminPanelModal').then((m) => ({
+    default: m.AdminPanelModal,
+  }))
+);
+
 const loadExporters = () => import('./dtf/exporters');
 
 interface DesignSnapshot {
@@ -104,30 +119,20 @@ interface DesignSnapshot {
   manualHalftoneRules?: ManualHalftoneRule[];
 }
 
+interface StudioWorkspaceProps {
+  user: AuthUser;
+  theme: AppTheme;
+  onChangeTheme: (theme: AppTheme) => void;
+  onSignOut: () => void;
+}
+
 export default function App() {
-  const [designs, setDesigns] = useState<DesignAsset[]>([]);
-  const [activeDesignId, setActiveDesignId] = useState<string>('');
-  const [variation, setVariation] = useState<GarmentVariation>('white');
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('studio');
-  const [surfaceMode, setSurfaceMode] = useState<SurfacePreviewMode>('garment');
-  const [apparelId, setApparelId] = useState<ApparelType>('tshirt');
-  const [garmentSpecByDesign, setGarmentSpecByDesign] = useState<
-    Record<string, { fit: GarmentFit; size: GarmentSize }>
-  >({});
   const [theme, setTheme] = useState<AppTheme>(() => {
     try {
       const saved = window.localStorage.getItem('ezdtf_theme');
       return saved === 'light' || saved === 'dark' ? saved : 'dark';
     } catch {
       return 'dark';
-    }
-  });
-  const [unit, setUnit] = useState<MeasurementUnit>(() => {
-    try {
-      const saved = window.localStorage.getItem('ezdtf_unit');
-      return saved === 'cm' || saved === 'in' ? saved : 'in';
-    } catch {
-      return 'in';
     }
   });
 
@@ -139,6 +144,169 @@ export default function App() {
       // ignore storage errors
     }
   }, [theme]);
+
+  const [authStatus, setAuthStatus] = useState<'checking' | 'unauthenticated' | 'authenticated'>(
+    'checking'
+  );
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authConfig, setAuthConfig] = useState<AuthConfigResponse | null>(null);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const lastAuthVerifyRef = useRef<number>(0);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    fetchAuthConfig()
+      .then((cfg) => {
+        if (!cancelled) setAuthConfig(cfg);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setConfigError(err instanceof Error ? err.message : 'Unable to reach authentication server.');
+        }
+      });
+
+    fetchCurrentUser()
+      .then((u) => {
+        if (cancelled) return;
+        lastAuthVerifyRef.current = Date.now();
+        setAuthUser(u);
+        setAuthStatus('authenticated');
+        setAuthNotice(null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setAuthUser(null);
+        setAuthStatus('unauthenticated');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Re-verify active session on tab visibility/focus (throttled > 60s)
+  useEffect(() => {
+    if (authStatus !== 'authenticated') return;
+
+    const recheckSession = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastAuthVerifyRef.current < 60_000) return;
+      lastAuthVerifyRef.current = now;
+
+      fetchCurrentUser()
+        .then((fresh) => {
+          setAuthUser(fresh);
+        })
+        .catch((err) => {
+          if (err instanceof AuthApiError && (err.status === 401 || err.status === 403)) {
+            setAuthUser(null);
+            setAuthStatus('unauthenticated');
+            setAuthNotice(
+              err.code === 'SUBSCRIPTION_EXPIRED'
+                ? 'Your subscription has expired. Please contact an administrator to renew.'
+                : err.code === 'SUBSCRIPTION_INACTIVE'
+                  ? 'Your subscription was deactivated. Contact an administrator to restore access.'
+                  : 'Your session ended or was revoked. Please sign in again.'
+            );
+          }
+        });
+    };
+
+    window.addEventListener('focus', recheckSession);
+    document.addEventListener('visibilitychange', recheckSession);
+    return () => {
+      window.removeEventListener('focus', recheckSession);
+      document.removeEventListener('visibilitychange', recheckSession);
+    };
+  }, [authStatus]);
+
+  const handleAuthenticated = useCallback((user: AuthUser) => {
+    lastAuthVerifyRef.current = Date.now();
+    setAuthUser(user);
+    setAuthNotice(null);
+    setAuthStatus('authenticated');
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await logoutSession();
+    } catch {
+      // Clear client session state even if network request fails
+    }
+    setAuthUser(null);
+    setAuthNotice(null);
+    setAuthStatus('unauthenticated');
+  }, []);
+
+  if (authStatus === 'checking') {
+    return (
+      <div className="min-h-[100dvh] w-full bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col items-center justify-center gap-3 p-4">
+        <div className="inline-flex items-center gap-2.5">
+          <img
+            src="/logo.png"
+            alt=""
+            aria-hidden="true"
+            className="h-8 w-auto block rounded-[4px] object-contain"
+          />
+          <span className="font-display text-base font-bold tracking-tight whitespace-nowrap leading-none">
+            <span className="text-[var(--brand-red)]">E</span>
+            <span className="text-[var(--brand-blue)]">Z</span>
+            <span className="text-[var(--text-primary)]"> DTF Studio</span>
+          </span>
+        </div>
+        <div className="inline-flex items-center gap-2 text-xs text-[var(--text-muted)]">
+          <Loader2 className="w-4 h-4 animate-spin text-[#3B82F6]" />
+          <span>Checking subscriber session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus !== 'authenticated' || !authUser) {
+    return (
+      <LoginScreen
+        authConfig={authConfig}
+        configError={configError}
+        initialNotice={authNotice}
+        theme={theme}
+        onChangeTheme={setTheme}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
+  return (
+    <StudioWorkspace
+      key={authUser.id}
+      user={authUser}
+      theme={theme}
+      onChangeTheme={setTheme}
+      onSignOut={handleSignOut}
+    />
+  );
+}
+
+function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorkspaceProps) {
+  const [designs, setDesigns] = useState<DesignAsset[]>([]);
+  const [activeDesignId, setActiveDesignId] = useState<string>('');
+  const [variation, setVariation] = useState<GarmentVariation>('white');
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('studio');
+  const [surfaceMode, setSurfaceMode] = useState<SurfacePreviewMode>('garment');
+  const [apparelId, setApparelId] = useState<ApparelType>('tshirt');
+  const [garmentSpecByDesign, setGarmentSpecByDesign] = useState<
+    Record<string, { fit: GarmentFit; size: GarmentSize }>
+  >({});
+  const [unit, setUnit] = useState<MeasurementUnit>(() => {
+    try {
+      const saved = window.localStorage.getItem('ezdtf_unit');
+      return saved === 'cm' || saved === 'in' ? saved : 'in';
+    } catch {
+      return 'in';
+    }
+  });
 
   useEffect(() => {
     try {
@@ -192,6 +360,7 @@ export default function App() {
   const [pendingSavedSession, setPendingSavedSession] = useState<PersistedStudioSession | null>(null);
   const [sessionDecisionMade, setSessionDecisionMade] = useState<boolean>(false);
   const [ripModalOpen, setRipModalOpen] = useState<boolean>(false);
+  const [adminModalOpen, setAdminModalOpen] = useState<boolean>(false);
   const [ripProfiles, setRipProfiles] = useState<RipProfile[]>(() => loadRipProfiles());
   const [activeRipProfileId, setActiveRipProfileId] = useState<string>(() =>
     loadActiveRipProfileId()
@@ -243,7 +412,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (settingsOpen || pendingSavedSession || ripModalOpen) return;
+    if (settingsOpen || pendingSavedSession || ripModalOpen || adminModalOpen) return;
     if (!mobileDrawer && !prepInteractive.activeTool) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -256,7 +425,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, pendingSavedSession, ripModalOpen, mobileDrawer, prepInteractive.activeTool]);
+  }, [settingsOpen, pendingSavedSession, ripModalOpen, adminModalOpen, mobileDrawer, prepInteractive.activeTool]);
 
   useEffect(() => {
     if (workspaceTab === 'specs') {
@@ -411,10 +580,10 @@ export default function App() {
     [showToast]
   );
 
-  // Check on startup if the previous live session saved work in IndexedDB
+  // Check on startup if this user's previous live session saved work in IndexedDB
   useEffect(() => {
     let cancelled = false;
-    loadStudioSession().then((saved) => {
+    loadStudioSession(user.id).then((saved) => {
       if (cancelled) return;
       if (saved) {
         setPendingSavedSession(saved);
@@ -425,7 +594,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [user.id]);
 
   const handleOpenPreviousWork = useCallback(() => {
     if (!pendingSavedSession) return;
@@ -464,20 +633,20 @@ export default function App() {
   const handleStartEmptyStudio = useCallback(() => {
     setPendingSavedSession(null);
     setSessionDecisionMade(true);
-    void clearStudioSession();
-  }, []);
+    void clearStudioSession(user.id);
+  }, [user.id]);
 
-  // Auto-save current session work to IndexedDB after the user's startup decision
+  // Auto-save current session work to user-scoped IndexedDB after the startup decision
   useEffect(() => {
     if (!sessionDecisionMade) return;
     const seq = ++saveSeqRef.current;
     const timer = window.setTimeout(() => {
       if (saveSeqRef.current !== seq) return;
       if (designs.length === 0) {
-        void clearStudioSession();
+        void clearStudioSession(user.id);
         return;
       }
-      void saveStudioSession({
+      void saveStudioSession(user.id, {
         designs,
         activeDesignId,
         variation,
@@ -495,6 +664,7 @@ export default function App() {
     }, 600);
     return () => window.clearTimeout(timer);
   }, [
+    user.id,
     sessionDecisionMade,
     designs,
     activeDesignId,
@@ -2177,9 +2347,25 @@ export default function App() {
             </span>
           </button>
 
+          {user.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => setAdminModalOpen(true)}
+              aria-label="Open admin subscriber manager"
+              data-tooltip="Add, activate, or manage active studio subscribers"
+              className="h-8 sm:h-9 px-2 xl:px-3 rounded-lg border border-[#3B82F6]/45 bg-[#2563EB]/15 hover:bg-[#2563EB]/25 text-[#60A5FA] text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Shield className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">Admin</span>
+            </button>
+          )}
+
           <SettingsMenu
+            user={user}
+            onSignOut={onSignOut}
+            onOpenAdminPanel={user.role === 'admin' ? () => setAdminModalOpen(true) : undefined}
             theme={theme}
-            onChangeTheme={setTheme}
+            onChangeTheme={onChangeTheme}
             unit={unit}
             onChangeUnit={setUnit}
             onNotify={showToast}
@@ -2389,6 +2575,17 @@ export default function App() {
             onResetProfilePreset={handleResetRipProfilePreset}
             jobs={ripJobs}
             onJobsChange={setRipJobs}
+            onNotify={showToast}
+          />
+        )}
+      </Suspense>
+
+      {/* Admin Subscriber Access Manager Modal */}
+      <Suspense fallback={null}>
+        {user.role === 'admin' && adminModalOpen && (
+          <AdminPanelModal
+            currentUser={user}
+            onClose={() => setAdminModalOpen(false)}
             onNotify={showToast}
           />
         )}

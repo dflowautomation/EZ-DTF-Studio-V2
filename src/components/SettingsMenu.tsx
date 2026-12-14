@@ -9,16 +9,17 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
-  LogIn,
   LogOut,
   Moon,
   Ruler,
   Settings,
+  Shield,
   ShieldCheck,
   Sun,
   Trash2,
   User,
 } from 'lucide-react';
+import type { AuthUser } from '../auth/authClient';
 import { testByokApiKey } from '../dtf/byokAiClient';
 import {
   BYOK_MODEL_PRESETS,
@@ -34,6 +35,9 @@ import {
 import type { AppTheme, MeasurementUnit } from '../dtf/types';
 
 interface SettingsMenuProps {
+  user: AuthUser;
+  onSignOut: () => void;
+  onOpenAdminPanel?: () => void;
   theme: AppTheme;
   onChangeTheme: (theme: AppTheme) => void;
   unit: MeasurementUnit;
@@ -48,6 +52,9 @@ interface SettingsMenuProps {
 }
 
 export const SettingsMenu: React.FC<SettingsMenuProps> = ({
+  user,
+  onSignOut,
+  onOpenAdminPanel,
   theme,
   onChangeTheme,
   unit,
@@ -231,15 +238,35 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
 
               <div className="p-3 rounded-lg bg-[var(--bg-item)] border border-[var(--border-subtle)]">
                 <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-full bg-[var(--bg-active)] border border-[var(--border-strong)] flex items-center justify-center shrink-0 text-[var(--text-secondary)]">
-                    <User className="w-4 h-4" />
-                  </div>
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="w-9 h-9 rounded-full border border-[var(--border-strong)] object-cover shrink-0"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-full bg-[var(--bg-active)] border border-[var(--border-strong)] flex items-center justify-center shrink-0 text-[var(--text-secondary)]">
+                      <User className="w-4 h-4" />
+                    </div>
+                  )}
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                      Guest Designer
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                        {user.displayName || user.email}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide shrink-0 ${
+                          user.role === 'admin'
+                            ? 'bg-[#2563EB]/20 text-[#60A5FA]'
+                            : 'bg-emerald-500/15 text-emerald-400'
+                        }`}
+                      >
+                        {user.role === 'admin' ? 'Admin' : 'Active'}
+                      </span>
                     </div>
                     <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                      Local session · Not signed in
+                      {user.email}
                     </div>
                   </div>
                 </div>
@@ -247,9 +274,17 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                 {profileExpanded && (
                   <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)] space-y-1.5 text-[11px]">
                     <div className="flex items-center justify-between">
-                      <span className="text-[var(--text-muted)]">Account</span>
+                      <span className="text-[var(--text-muted)]">Access Level</span>
                       <span className="font-mono-tabular text-[var(--text-secondary)]">
-                        Guest Profile
+                        {user.role === 'admin' ? 'Administrator' : 'Active Subscriber'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--text-muted)]">Subscription</span>
+                      <span className="font-mono-tabular text-[var(--text-secondary)]">
+                        {user.subscriptionExpiresAt
+                          ? `Ends ${new Date(user.subscriptionExpiresAt).toLocaleDateString()}`
+                          : 'Active (No expiry)'}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
@@ -267,24 +302,28 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-2 mt-3">
+                <div className={`grid gap-2 mt-3 ${user.role === 'admin' && onOpenAdminPanel ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  {user.role === 'admin' && onOpenAdminPanel && (
+                    <button
+                      type="button"
+                      data-tooltip="Add, activate, or manage studio subscribers"
+                      onClick={() => {
+                        setOpen(false);
+                        onOpenAdminPanel();
+                      }}
+                      className="py-1.5 px-2.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Shield className="w-3.5 h-3.5" />
+                      <span>Subscribers</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    data-tooltip="Sign in to your EZ DTF Studio account"
-                    onClick={() =>
-                      onNotify('Sign in is ready for account setup in a later update')
-                    }
-                    className="py-1.5 px-2.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>Sign In</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-tooltip="Sign out of the current studio account"
-                    onClick={() =>
-                      onNotify('Sign out is ready for account setup in a later update')
-                    }
+                    data-tooltip="Sign out of your EZ DTF Studio session"
+                    onClick={() => {
+                      setOpen(false);
+                      onSignOut();
+                    }}
                     className="py-1.5 px-2.5 rounded-md bg-[var(--bg-btn)] hover:bg-[var(--bg-btn-hover)] border border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
