@@ -12,7 +12,11 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "node --input-type=module -e \"import fs from 'node:fs'; fs.rmSync('dist', { recursive: true, force: true });\"",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "cf:dev": "npx wrangler dev",
+    "cf:migrate:local": "npx wrangler d1 migrations apply ez-dtf-studio-auth --local",
+    "cf:migrate:remote": "npx wrangler d1 migrations apply ez-dtf-studio-auth --remote",
+    "cf:deploy": "npm run build && npx wrangler deploy"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
