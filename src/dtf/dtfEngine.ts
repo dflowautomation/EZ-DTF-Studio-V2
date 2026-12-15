@@ -712,6 +712,52 @@ function rasterizeNoHalftoneMask(
   return mask;
 }
 
+function floodFillContiguousMask(
+  w: number,
+  h: number,
+  seedNorm: { x: number; y: number },
+  matches: (idx: number) => boolean
+): Uint8Array {
+  const total = w * h;
+  const mask = new Uint8Array(total);
+  const sx = Math.max(0, Math.min(w - 1, Math.round(seedNorm.x * w)));
+  const sy = Math.max(0, Math.min(h - 1, Math.round(seedNorm.y * h)));
+  const startIdx = sy * w + sx;
+  if (!matches(startIdx)) return mask;
+
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+  visited[startIdx] = 1;
+  queue[tail++] = startIdx;
+
+  while (head < tail) {
+    const idx = queue[head++];
+    if (!matches(idx)) continue;
+    mask[idx] = 1;
+    const x = idx % w;
+    const y = (idx - x) / w;
+    if (x > 0 && !visited[idx - 1]) {
+      visited[idx - 1] = 1;
+      queue[tail++] = idx - 1;
+    }
+    if (x + 1 < w && !visited[idx + 1]) {
+      visited[idx + 1] = 1;
+      queue[tail++] = idx + 1;
+    }
+    if (y > 0 && !visited[idx - w]) {
+      visited[idx - w] = 1;
+      queue[tail++] = idx - w;
+    }
+    if (y + 1 < h && !visited[idx + w]) {
+      visited[idx + w] = 1;
+      queue[tail++] = idx + w;
+    }
+  }
+  return mask;
+}
+
 function applyNoHalftoneColorsToMask(
   existingMask: Uint8Array | null,
   colors: NoHalftoneColorRule[],
@@ -725,12 +771,23 @@ function applyNoHalftoneColorsToMask(
   for (const rule of colors) {
     const [cr, cg, cb] = rule.rgb;
     const tol = rule.tolerance;
-    for (let i = 0; i < totalPixels; i++) {
-      if (mask[i] === 1) continue;
-      const o = i * 4;
-      if (src[o + 3] <= 10) continue;
-      if (Math.hypot(src[o] - cr, src[o + 1] - cg, src[o + 2] - cb) <= tol) {
-        mask[i] = 1;
+    if (rule.seed) {
+      const areaMask = floodFillContiguousMask(w, h, rule.seed, (idx) => {
+        const o = idx * 4;
+        if (src[o + 3] <= 10) return false;
+        return Math.hypot(src[o] - cr, src[o + 1] - cg, src[o + 2] - cb) <= tol;
+      });
+      for (let i = 0; i < totalPixels; i++) {
+        if (areaMask[i] === 1) mask[i] = 1;
+      }
+    } else {
+      for (let i = 0; i < totalPixels; i++) {
+        if (mask[i] === 1) continue;
+        const o = i * 4;
+        if (src[o + 3] <= 10) continue;
+        if (Math.hypot(src[o] - cr, src[o + 1] - cg, src[o + 2] - cb) <= tol) {
+          mask[i] = 1;
+        }
       }
     }
   }
@@ -954,14 +1011,23 @@ function applyManualHalftoneRulesToLayers(params: {
     if (rule.kind === 'color') {
       const [tr, tg, tb] = rule.rgb;
       const tol = rule.tolerance;
-      const colorMask = new Uint8Array(totalPixels);
-      for (let i = 0; i < totalPixels; i++) {
+      const matchesPixel = (i: number): boolean => {
         const o = i * 4;
         const matchVis =
           visA[i] > 12 && Math.hypot(visR[i] - tr, visG[i] - tg, visB[i] - tb) <= tol;
         const matchSrc =
           src[o + 3] > 12 && Math.hypot(src[o] - tr, src[o + 1] - tg, src[o + 2] - tb) <= tol;
-        if (matchVis || matchSrc) colorMask[i] = 1;
+        return matchVis || matchSrc;
+      };
+
+      let colorMask: Uint8Array;
+      if (rule.seed) {
+        colorMask = floodFillContiguousMask(w, h, rule.seed, matchesPixel);
+      } else {
+        colorMask = new Uint8Array(totalPixels);
+        for (let i = 0; i < totalPixels; i++) {
+          if (matchesPixel(i)) colorMask[i] = 1;
+        }
       }
 
       if (rule.coverage === 'entire') {

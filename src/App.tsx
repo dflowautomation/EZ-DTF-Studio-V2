@@ -915,31 +915,45 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
     ]
   );
 
-  const liveNoHalftoneColors = useMemo<NoHalftoneColorRule[] | undefined>(
-    () =>
-      prepInteractive.activeTool === 'eraser' &&
-        prepInteractive.eraserMode === 'halftones' &&
-        prepInteractive.eraserBrushType === 'pick-color' &&
-        activeSettings.enabled &&
-        prepInteractive.eraserColorRgb
-        ? [
-          {
-            rgb: prepInteractive.eraserColorRgb,
-            hex: prepInteractive.eraserColorHex,
-            tolerance: prepInteractive.eraserColorTolerance,
-          },
-        ]
-        : undefined,
-    [
-      prepInteractive.activeTool,
-      prepInteractive.eraserMode,
-      prepInteractive.eraserBrushType,
-      activeSettings.enabled,
-      prepInteractive.eraserColorRgb,
-      prepInteractive.eraserColorHex,
-      prepInteractive.eraserColorTolerance,
-    ]
-  );
+  const liveNoHalftoneColors = useMemo<NoHalftoneColorRule[] | undefined>(() => {
+    if (
+      prepInteractive.activeTool !== 'eraser' ||
+      prepInteractive.eraserMode !== 'halftones' ||
+      !activeSettings.enabled ||
+      !prepInteractive.eraserColorRgb
+    ) {
+      return undefined;
+    }
+    if (prepInteractive.eraserBrushType === 'pick-color') {
+      return [
+        {
+          rgb: prepInteractive.eraserColorRgb,
+          hex: prepInteractive.eraserColorHex,
+          tolerance: prepInteractive.eraserColorTolerance,
+        },
+      ];
+    }
+    if (prepInteractive.eraserBrushType === 'pick-area' && prepInteractive.eraserColorSeed) {
+      return [
+        {
+          rgb: prepInteractive.eraserColorRgb,
+          hex: prepInteractive.eraserColorHex,
+          tolerance: prepInteractive.eraserColorTolerance,
+          seed: prepInteractive.eraserColorSeed,
+        },
+      ];
+    }
+    return undefined;
+  }, [
+    prepInteractive.activeTool,
+    prepInteractive.eraserMode,
+    prepInteractive.eraserBrushType,
+    activeSettings.enabled,
+    prepInteractive.eraserColorRgb,
+    prepInteractive.eraserColorHex,
+    prepInteractive.eraserColorTolerance,
+    prepInteractive.eraserColorSeed,
+  ]);
 
   const liveManualHalftoneRules = useMemo<ManualHalftoneRule[] | undefined>(() => {
     if (prepInteractive.activeTool !== 'add-halftone') return undefined;
@@ -953,6 +967,24 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
           tolerance: prepInteractive.addHalftoneTolerance,
           coverage: prepInteractive.addHalftoneCoverage,
           edgeWidthPct: prepInteractive.addHalftoneEdgeWidthPct,
+        },
+      ];
+    }
+    if (
+      prepInteractive.addHalftoneMode === 'area' &&
+      prepInteractive.addHalftoneColorRgb &&
+      prepInteractive.addHalftoneSeed
+    ) {
+      return [
+        {
+          id: 'live-draft',
+          kind: 'color',
+          rgb: prepInteractive.addHalftoneColorRgb,
+          hex: prepInteractive.addHalftoneColorHex,
+          tolerance: prepInteractive.addHalftoneTolerance,
+          coverage: prepInteractive.addHalftoneCoverage,
+          edgeWidthPct: prepInteractive.addHalftoneEdgeWidthPct,
+          seed: prepInteractive.addHalftoneSeed,
         },
       ];
     }
@@ -976,6 +1008,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
     prepInteractive.addHalftoneTolerance,
     prepInteractive.addHalftoneCoverage,
     prepInteractive.addHalftoneEdgeWidthPct,
+    prepInteractive.addHalftoneSeed,
     prepInteractive.addHalftoneStrokes,
   ]);
 
@@ -1469,7 +1502,11 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
             : d
         )
       );
-      showToast('Removed halftones and restored solid color for picked color');
+      showToast(
+        rule.seed
+          ? 'Removed halftones and restored solid color in picked area'
+          : 'Removed halftones and restored solid color for picked color'
+      );
     },
     [activeDesign, showToast]
   );
@@ -1545,7 +1582,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
       );
       showToast(
         rule.kind === 'color'
-          ? `Added manual halftone for ${rule.hex.toUpperCase()} (${rule.coverage === 'faded-edges' ? 'faded edges' : 'entire area'})`
+          ? `Added manual halftone for ${rule.seed ? 'picked area' : rule.hex.toUpperCase()} (${rule.coverage === 'faded-edges' ? 'faded edges' : 'entire area'})`
           : `Added brushed halftone (${rule.coverage === 'faded-edges' ? 'faded edges' : 'entire area'})`
       );
     },

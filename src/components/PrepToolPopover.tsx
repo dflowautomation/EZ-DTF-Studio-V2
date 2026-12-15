@@ -283,8 +283,9 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
   } | null>(null);
 
   // 4. Background Remove state
-  const [bgSubMode, setBgSubMode] = useState<'menu' | 'by-color' | 'auto' | 'outer'>('menu');
+  const [bgSubMode, setBgSubMode] = useState<'menu' | 'by-color' | 'pick-area' | 'auto' | 'outer'>('menu');
   const [bgTargetHex, setBgTargetHex] = useState<string>('#FFFFFF');
+  const [bgAreaSeed, setBgAreaSeed] = useState<{ x: number; y: number } | null>(null);
   const [bgTolerance, setBgTolerance] = useState<number>(30);
   const [bgContiguous, setBgContiguous] = useState<boolean>(false);
   const [bgChokePx, setBgChokePx] = useState<number>(2);
@@ -374,6 +375,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     setAiError(null);
     setAiBusyLabel(null);
     setBgSubMode('menu');
+    setBgAreaSeed(null);
     setLastVectorResult(null);
     setSelectedEffect(null);
     setRecolorTab('anything');
@@ -390,6 +392,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       eraserColorRgb: null,
       eraserColorHex: '#000000',
       eraserColorTolerance: 32,
+      eraserColorSeed: null,
       clickPickPurpose: tool === 'add-halftone' ? 'halftone-color' : 'none',
       addHalftoneMode: 'color',
       addHalftoneCoverage: 'entire',
@@ -397,6 +400,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
       addHalftoneColorRgb: null,
       addHalftoneColorHex: '#000000',
       addHalftoneTolerance: 36,
+      addHalftoneSeed: null,
       addHalftoneBrushActive: false,
       addHalftoneBrushType: 'circle',
       addHalftoneBrushSizePx: 36,
@@ -426,15 +430,22 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     if (!lastPickedColor) return;
     if (tool === 'bg-remove' && bgSubMode === 'by-color') {
       setBgTargetHex(lastPickedColor.hex);
+    } else if (tool === 'bg-remove' && bgSubMode === 'pick-area') {
+      setBgTargetHex(lastPickedColor.hex);
+      setBgAreaSeed(lastPickedColor.seed);
     } else if (tool === 'eraser' && interactive.clickPickPurpose === 'eraser-color') {
       onPatchInteractive({
         eraserColorRgb: lastPickedColor.rgb,
         eraserColorHex: lastPickedColor.hex,
+        eraserColorSeed:
+          interactive.eraserBrushType === 'pick-area' ? lastPickedColor.seed : null,
       });
     } else if (tool === 'add-halftone' && interactive.clickPickPurpose === 'halftone-color') {
       onPatchInteractive({
         addHalftoneColorRgb: lastPickedColor.rgb,
         addHalftoneColorHex: lastPickedColor.hex,
+        addHalftoneSeed:
+          interactive.addHalftoneMode === 'area' ? lastPickedColor.seed : null,
       });
     } else if (tool === 'recolor' && interactive.clickPickPurpose === 'recolor-pick') {
       setRecolorColor(lastPickedColor.hex);
@@ -623,6 +634,19 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
           lastPickedColor?.seed
         );
         onPatchInteractive({ previewCanvas: res, clickPickPurpose: 'bg-color' });
+      } else if (bgSubMode === 'pick-area') {
+        if (bgAreaSeed) {
+          const res = removeBgByColor(
+            workingCanvas,
+            hexToRgb(bgTargetHex),
+            bgTolerance,
+            true,
+            bgAreaSeed
+          );
+          onPatchInteractive({ previewCanvas: res, clickPickPurpose: 'bg-color' });
+        } else {
+          onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'bg-color' });
+        }
       } else if (bgSubMode === 'auto') {
         const res = autoRemoveBackground(workingCanvas, bgTolerance);
         onPatchInteractive({ previewCanvas: res, clickPickPurpose: 'none' });
@@ -649,8 +673,12 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
         }
         return;
       }
-      if (interactive.eraserBrushType === 'pick-color') {
-        if (!interactive.eraserColorRgb) {
+      if (
+        interactive.eraserBrushType === 'pick-color' ||
+        interactive.eraserBrushType === 'pick-area'
+      ) {
+        const isArea = interactive.eraserBrushType === 'pick-area';
+        if (!interactive.eraserColorRgb || (isArea && !interactive.eraserColorSeed)) {
           if (interactive.previewCanvas) {
             onPatchInteractive({ previewCanvas: null });
           }
@@ -660,7 +688,8 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
           workingCanvas,
           interactive.eraserColorRgb,
           interactive.eraserColorTolerance,
-          interactive.eraserMode
+          interactive.eraserMode,
+          isArea ? interactive.eraserColorSeed ?? undefined : undefined
         );
         onPatchInteractive({ previewCanvas: res });
         return;
@@ -747,6 +776,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     effectAccentHex,
     bgSubMode,
     bgTargetHex,
+    bgAreaSeed,
     bgTolerance,
     bgContiguous,
     bgChokePx,
@@ -754,6 +784,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
     interactive.eraserBrushType,
     interactive.eraserColorRgb,
     interactive.eraserColorTolerance,
+    interactive.eraserColorSeed,
     halftoneEnabled,
     interactive.eraserStrokes,
     interactive.recolorStrokes,
@@ -1683,7 +1714,10 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 data-tooltip="Pick or click any background color on the artwork to remove it"
-                onClick={() => setBgSubMode(bgSubMode === 'by-color' ? 'menu' : 'by-color')}
+                onClick={() => {
+                  setBgAreaSeed(null);
+                  setBgSubMode(bgSubMode === 'by-color' ? 'menu' : 'by-color');
+                }}
                 className={`w-full py-2.5 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer ${bgSubMode === 'by-color'
                   ? 'bg-[#2563EB] border-[#38BDF8] text-white'
                   : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
@@ -1691,6 +1725,22 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               >
                 <Pipette className="w-3.5 h-3.5" />
                 <span>Remove By Color</span>
+              </button>
+
+              <button
+                type="button"
+                data-tooltip="Click inside an enclosed same-color region on the artwork to remove only that connected area"
+                onClick={() => {
+                  setBgAreaSeed(null);
+                  setBgSubMode(bgSubMode === 'pick-area' ? 'menu' : 'pick-area');
+                }}
+                className={`w-full py-2.5 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer ${bgSubMode === 'pick-area'
+                  ? 'bg-[#2563EB] border-[#38BDF8] text-white'
+                  : 'bg-[var(--bg-item)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[#3B82F6]/60'
+                  }`}
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>Pick Area</span>
               </button>
 
               <button
@@ -1799,6 +1849,42 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               </div>
             )}
 
+            {bgSubMode === 'pick-area' && (
+              <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className="w-7 h-7 rounded-md border border-[var(--border-strong)] shrink-0"
+                    style={{ backgroundColor: bgAreaSeed ? bgTargetHex : '#1F2937' }}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-medium text-[var(--text-primary)] truncate">
+                      {bgAreaSeed
+                        ? `${bgTargetHex.toUpperCase()} · Enclosed area selected`
+                        : 'Click an enclosed area on artwork'}
+                    </div>
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      Removes only matching contiguous pixels inside that boundary
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[var(--text-muted)] mb-1">
+                    <span>TOLERANCE</span>
+                    <span className="font-mono-tabular">{bgTolerance}</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Pick area tolerance"
+                    min={4}
+                    max={95}
+                    value={bgTolerance}
+                    onChange={(e) => setBgTolerance(Number(e.target.value))}
+                    className="w-full accent-[#0EA5E9]"
+                  />
+                </div>
+              </div>
+            )}
+
             {bgSubMode === 'auto' && (
               <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
                 <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
@@ -1842,6 +1928,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   data-tooltip="Cancel background removal preview"
                   onClick={() => {
                     setBgSubMode('menu');
+                    setBgAreaSeed(null);
                     onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'none' });
                   }}
                   className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer"
@@ -1855,8 +1942,14 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                   onClick={() => {
                     if (interactive.previewCanvas) {
                       const trimmed = autoCropCanvas(interactive.previewCanvas, 8);
-                      onCommitCanvas(trimmed, 'Applied Background Remove');
+                      onCommitCanvas(
+                        trimmed,
+                        bgSubMode === 'pick-area'
+                          ? 'Removed picked background area'
+                          : 'Applied Background Remove'
+                      );
                       setBgSubMode('menu');
+                      setBgAreaSeed(null);
                       onPatchInteractive({ previewCanvas: null, clickPickPurpose: 'none' });
                     }
                   }}
@@ -1912,16 +2005,49 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] pt-1">
                 Eraser Type
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
                     { id: 'circle', label: 'Circle Eraser', tip: 'Hard round circular eraser tip' },
                     { id: 'square', label: 'Square Eraser', tip: 'Hard square block eraser tip' },
                     { id: 'soft', label: 'Soft Brush', tip: 'Feathered soft-edge eraser brush' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    data-tooltip={t.tip}
+                    onClick={() =>
+                      onPatchInteractive({
+                        eraserBrushType: t.id,
+                        eraserActive: true,
+                        clickPickPurpose: 'none',
+                        eraserColorRgb: null,
+                        eraserColorSeed: null,
+                        previewCanvas: null,
+                      })
+                    }
+                    className={`py-2 px-1.5 rounded-lg border text-[11px] font-medium leading-tight inline-flex items-center justify-center gap-1 cursor-pointer ${interactive.eraserBrushType === t.id
+                      ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                  >
+                    <span>{t.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
                     {
                       id: 'pick-color',
                       label: 'Pick Color',
                       tip: 'Click any color on the artwork to select all matching pixels across the entire design for the active Eraser Mode',
+                    },
+                    {
+                      id: 'pick-area',
+                      label: 'Pick Area',
+                      tip: 'Click any enclosed same-color region on the artwork to apply the active Eraser Mode only inside that area',
                     },
                   ] as const
                 ).map((t) => (
@@ -1930,77 +2056,96 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     type="button"
                     data-tooltip={t.tip}
                     onClick={() =>
-                      t.id === 'pick-color'
-                        ? onPatchInteractive({
-                          eraserBrushType: 'pick-color',
-                          eraserActive: false,
-                          clickPickPurpose: 'eraser-color',
-                          eraserStrokes: [],
-                          previewCanvas: null,
-                        })
-                        : onPatchInteractive({
-                          eraserBrushType: t.id,
-                          eraserActive: true,
-                          clickPickPurpose: 'none',
-                          eraserColorRgb: null,
-                          previewCanvas: null,
-                        })
+                      onPatchInteractive({
+                        eraserBrushType: t.id,
+                        eraserActive: false,
+                        clickPickPurpose: 'eraser-color',
+                        eraserStrokes: [],
+                        eraserColorRgb: null,
+                        eraserColorSeed: null,
+                        previewCanvas: null,
+                      })
                     }
                     className={`py-2 px-1.5 rounded-lg border text-[11px] font-medium leading-tight inline-flex items-center justify-center gap-1 cursor-pointer ${interactive.eraserBrushType === t.id
                       ? 'bg-[#0284C7] border-[#38BDF8] text-white'
                       : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                   >
-                    {t.id === 'pick-color' && <Pipette className="w-3 h-3 shrink-0" />}
+                    {t.id === 'pick-color' ? (
+                      <Pipette className="w-3 h-3 shrink-0" />
+                    ) : (
+                      <Wand2 className="w-3 h-3 shrink-0" />
+                    )}
                     <span>{t.label}</span>
                   </button>
                 ))}
               </div>
 
-              {interactive.eraserBrushType === 'pick-color' ? (
+              {interactive.eraserBrushType === 'pick-color' ||
+              interactive.eraserBrushType === 'pick-area' ? (
                 <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        type="button"
-                        aria-label="Choose target eraser color"
-                        data-tooltip="Open custom color picker, or click directly on the Studio artwork"
-                        onClick={() => eraserColorPickerRef.current?.click()}
-                        className="w-7 h-7 rounded-md border border-[var(--border-strong)] shrink-0 cursor-pointer"
-                        style={{
-                          backgroundColor: interactive.eraserColorRgb
-                            ? interactive.eraserColorHex
-                            : '#1F2937',
-                        }}
-                      />
-                      <input
-                        ref={eraserColorPickerRef}
-                        type="color"
-                        value={interactive.eraserColorHex}
-                        onChange={(e) => {
-                          const hex = e.target.value;
-                          onPatchInteractive({
-                            eraserColorHex: hex,
-                            eraserColorRgb: hexToRgb(hex),
-                          });
-                        }}
-                        className="sr-only"
-                        aria-label="Target color for eraser"
-                      />
+                      {interactive.eraserBrushType === 'pick-color' ? (
+                        <>
+                          <button
+                            type="button"
+                            aria-label="Choose target eraser color"
+                            data-tooltip="Open custom color picker, or click directly on the Studio artwork"
+                            onClick={() => eraserColorPickerRef.current?.click()}
+                            className="w-7 h-7 rounded-md border border-[var(--border-strong)] shrink-0 cursor-pointer"
+                            style={{
+                              backgroundColor: interactive.eraserColorRgb
+                                ? interactive.eraserColorHex
+                                : '#1F2937',
+                            }}
+                          />
+                          <input
+                            ref={eraserColorPickerRef}
+                            type="color"
+                            value={interactive.eraserColorHex}
+                            onChange={(e) => {
+                              const hex = e.target.value;
+                              onPatchInteractive({
+                                eraserColorHex: hex,
+                                eraserColorRgb: hexToRgb(hex),
+                              });
+                            }}
+                            className="sr-only"
+                            aria-label="Target color for eraser"
+                          />
+                        </>
+                      ) : (
+                        <span
+                          className="w-7 h-7 rounded-md border border-[var(--border-strong)] shrink-0"
+                          style={{
+                            backgroundColor:
+                              interactive.eraserColorRgb && interactive.eraserColorSeed
+                                ? interactive.eraserColorHex
+                                : '#1F2937',
+                          }}
+                        />
+                      )}
                       <div className="min-w-0">
                         <div className="text-[11px] font-medium text-[var(--text-primary)] truncate">
-                          {interactive.eraserColorRgb
-                            ? interactive.eraserColorHex.toUpperCase()
-                            : 'Click artwork to pick'}
+                          {interactive.eraserBrushType === 'pick-area'
+                            ? interactive.eraserColorRgb && interactive.eraserColorSeed
+                              ? `${interactive.eraserColorHex.toUpperCase()} · Area selected`
+                              : 'Click enclosed area to pick'
+                            : interactive.eraserColorRgb
+                              ? interactive.eraserColorHex.toUpperCase()
+                              : 'Click artwork to pick'}
                         </div>
                         <div className="text-[10px] text-[var(--text-muted)]">
-                          Selects matching color across entire artwork
+                          {interactive.eraserBrushType === 'pick-area'
+                            ? 'Selects matching color only within clicked boundary'
+                            : 'Selects matching color across entire artwork'}
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  {eraserPalette.length > 0 && (
+                  {interactive.eraserBrushType === 'pick-color' && eraserPalette.length > 0 && (
                     <div>
                       <div className="text-[10px] text-[var(--text-muted)] mb-1">
                         Detected colors
@@ -2071,15 +2216,21 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               )}
 
               <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
-                {interactive.eraserBrushType === 'pick-color'
+                {interactive.eraserBrushType === 'pick-area'
                   ? interactive.eraserMode === 'halftones'
-                    ? 'Click any color on the artwork to select every matching pixel in the design, strip its halftone dots, and restore solid ink.'
+                    ? 'Click any enclosed area on the artwork to select matching contiguous pixels inside that boundary, strip halftone dots, and restore solid ink.'
                     : interactive.eraserMode === 'border'
-                      ? 'Click any color on the artwork to distress and chip away exposed edges of that color across the design.'
-                      : 'Click any color on the artwork to erase every matching pixel across the entire design. Press Commit when finished.'
-                  : interactive.eraserMode === 'halftones'
-                    ? 'Brush over any halftoned area to strip its halftone dots and restore solid ink color without deleting the artwork.'
-                    : 'Click and drag directly on the artwork in Studio to erase. Press Commit when finished.'}
+                      ? 'Click any enclosed area on the artwork to distress and chip away exposed edges within that matching region.'
+                      : 'Click any enclosed area on the artwork to erase only matching contiguous pixels inside that boundary. Press Commit when finished.'
+                  : interactive.eraserBrushType === 'pick-color'
+                    ? interactive.eraserMode === 'halftones'
+                      ? 'Click any color on the artwork to select every matching pixel in the design, strip its halftone dots, and restore solid ink.'
+                      : interactive.eraserMode === 'border'
+                        ? 'Click any color on the artwork to distress and chip away exposed edges of that color across the design.'
+                        : 'Click any color on the artwork to erase every matching pixel across the entire design. Press Commit when finished.'
+                    : interactive.eraserMode === 'halftones'
+                      ? 'Brush over any halftoned area to strip its halftone dots and restore solid ink color without deleting the artwork.'
+                      : 'Click and drag directly on the artwork in Studio to erase. Press Commit when finished.'}
               </p>
 
               {interactive.eraserMode === 'halftones' && committedNoHalftoneCount > 0 && (
@@ -2099,34 +2250,52 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 disabled={
-                  interactive.eraserBrushType === 'pick-color'
-                    ? !interactive.eraserColorRgb
-                    : interactive.eraserStrokes.length === 0
+                  interactive.eraserBrushType === 'pick-area'
+                    ? !interactive.eraserColorRgb || !interactive.eraserColorSeed
+                    : interactive.eraserBrushType === 'pick-color'
+                      ? !interactive.eraserColorRgb
+                      : interactive.eraserStrokes.length === 0
                 }
                 data-tooltip={
-                  interactive.eraserBrushType === 'pick-color'
-                    ? 'Clear the picked target color'
-                    : 'Clear all uncommitted eraser strokes'
+                  interactive.eraserBrushType === 'pick-area'
+                    ? 'Clear the picked target area'
+                    : interactive.eraserBrushType === 'pick-color'
+                      ? 'Clear the picked target color'
+                      : 'Clear all uncommitted eraser strokes'
                 }
                 onClick={() =>
-                  interactive.eraserBrushType === 'pick-color'
-                    ? onPatchInteractive({ eraserColorRgb: null, previewCanvas: null })
+                  interactive.eraserBrushType === 'pick-color' ||
+                  interactive.eraserBrushType === 'pick-area'
+                    ? onPatchInteractive({
+                      eraserColorRgb: null,
+                      eraserColorSeed: null,
+                      previewCanvas: null,
+                    })
                     : onPatchInteractive({ eraserStrokes: [] })
                 }
                 className="py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-item)] text-[var(--text-secondary)] font-medium cursor-pointer disabled:opacity-45"
               >
-                {interactive.eraserBrushType === 'pick-color' ? 'Clear Color' : 'Clear Strokes'}
+                {interactive.eraserBrushType === 'pick-area'
+                  ? 'Clear Area'
+                  : interactive.eraserBrushType === 'pick-color'
+                    ? 'Clear Color'
+                    : 'Clear Strokes'}
               </button>
               <button
                 type="button"
                 disabled={
-                  interactive.eraserBrushType === 'pick-color'
+                  interactive.eraserBrushType === 'pick-area'
                     ? !interactive.eraserColorRgb ||
+                    !interactive.eraserColorSeed ||
                     (!(interactive.eraserMode === 'halftones' && halftoneEnabled) &&
                       !interactive.previewCanvas)
-                    : interactive.eraserStrokes.length === 0 ||
-                    (!(interactive.eraserMode === 'halftones' && halftoneEnabled) &&
-                      !interactive.previewCanvas)
+                    : interactive.eraserBrushType === 'pick-color'
+                      ? !interactive.eraserColorRgb ||
+                      (!(interactive.eraserMode === 'halftones' && halftoneEnabled) &&
+                        !interactive.previewCanvas)
+                      : interactive.eraserStrokes.length === 0 ||
+                      (!(interactive.eraserMode === 'halftones' && halftoneEnabled) &&
+                        !interactive.previewCanvas)
                 }
                 data-tooltip={
                   interactive.eraserMode === 'halftones'
@@ -2134,28 +2303,46 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                     : 'Commit erased changes permanently to the artwork'
                 }
                 onClick={() => {
-                  if (interactive.eraserBrushType === 'pick-color') {
+                  if (
+                    interactive.eraserBrushType === 'pick-color' ||
+                    interactive.eraserBrushType === 'pick-area'
+                  ) {
+                    const isArea = interactive.eraserBrushType === 'pick-area';
                     if (
                       interactive.eraserMode === 'halftones' &&
                       halftoneEnabled &&
-                      interactive.eraserColorRgb
+                      interactive.eraserColorRgb &&
+                      (!isArea || interactive.eraserColorSeed)
                     ) {
                       onCommitNoHalftoneColor({
                         rgb: interactive.eraserColorRgb,
                         hex: interactive.eraserColorHex,
                         tolerance: interactive.eraserColorTolerance,
+                        seed: isArea ? interactive.eraserColorSeed ?? undefined : undefined,
                       });
-                      onPatchInteractive({ eraserColorRgb: null, previewCanvas: null });
+                      onPatchInteractive({
+                        eraserColorRgb: null,
+                        eraserColorSeed: null,
+                        previewCanvas: null,
+                      });
                       return;
                     }
                     if (interactive.previewCanvas) {
                       onCommitCanvas(
                         interactive.previewCanvas,
                         interactive.eraserMode === 'halftones'
-                          ? 'Restored solid color for picked halftone color'
-                          : 'Committed Pick Color Eraser edits'
+                          ? isArea
+                            ? 'Restored solid color in picked halftone area'
+                            : 'Restored solid color for picked halftone color'
+                          : isArea
+                            ? 'Committed Pick Area Eraser edits'
+                            : 'Committed Pick Color Eraser edits'
                       );
-                      onPatchInteractive({ eraserColorRgb: null, previewCanvas: null });
+                      onPatchInteractive({
+                        eraserColorRgb: null,
+                        eraserColorSeed: null,
+                        previewCanvas: null,
+                      });
                     }
                     return;
                   }
@@ -2186,29 +2373,50 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
         {tool === 'add-halftone' && (
           <div className="space-y-3">
             <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
-              {/* Selection Method: Pick Color vs Brush Area */}
+              {/* Selection Method: Pick Color vs Pick Area vs Brush Area */}
               <div>
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
                   Method
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
-                    data-tooltip="Pick any color on the artwork to convert matching pixels into halftone dots"
+                    data-tooltip="Pick any color on the artwork to convert all matching pixels into halftone dots"
                     onClick={() =>
                       onPatchInteractive({
                         addHalftoneMode: 'color',
                         clickPickPurpose: 'halftone-color',
                         addHalftoneBrushActive: false,
+                        addHalftoneSeed: null,
                       })
                     }
-                    className={`py-2 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${interactive.addHalftoneMode === 'color'
+                    className={`py-2 px-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${interactive.addHalftoneMode === 'color'
                       ? 'bg-[#0284C7] border-[#38BDF8] text-white'
                       : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                   >
-                    <Pipette className="w-3.5 h-3.5" />
+                    <Pipette className="w-3 h-3 shrink-0" />
                     <span>Pick Color</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-tooltip="Click inside an enclosed same-color region on the artwork to halftone only that connected area"
+                    onClick={() =>
+                      onPatchInteractive({
+                        addHalftoneMode: 'area',
+                        clickPickPurpose: 'halftone-color',
+                        addHalftoneBrushActive: false,
+                        addHalftoneColorRgb: null,
+                        addHalftoneSeed: null,
+                      })
+                    }
+                    className={`py-2 px-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${interactive.addHalftoneMode === 'area'
+                      ? 'bg-[#0284C7] border-[#38BDF8] text-white'
+                      : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                  >
+                    <Wand2 className="w-3 h-3 shrink-0" />
+                    <span>Pick Area</span>
                   </button>
                   <button
                     type="button"
@@ -2218,14 +2426,15 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                         addHalftoneMode: 'brush',
                         clickPickPurpose: 'none',
                         addHalftoneBrushActive: true,
+                        addHalftoneSeed: null,
                       })
                     }
-                    className={`py-2 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${interactive.addHalftoneMode === 'brush'
+                    className={`py-2 px-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${interactive.addHalftoneMode === 'brush'
                       ? 'bg-[#0284C7] border-[#38BDF8] text-white'
                       : 'bg-[var(--bg-item)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                   >
-                    <Paintbrush className="w-3.5 h-3.5" />
+                    <Paintbrush className="w-3 h-3 shrink-0" />
                     <span>Brush Area</span>
                   </button>
                 </div>
@@ -2288,50 +2497,70 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               )}
 
               {/* Mode-specific controls */}
-              {interactive.addHalftoneMode === 'color' ? (
+              {interactive.addHalftoneMode === 'color' || interactive.addHalftoneMode === 'area' ? (
                 <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        type="button"
-                        aria-label="Choose target halftone color"
-                        data-tooltip="Open custom color picker, or click directly on the Studio artwork"
-                        onClick={() => halftoneColorPickerRef.current?.click()}
-                        className="w-7 h-7 rounded-md border border-[var(--border-strong)] shrink-0 cursor-pointer"
-                        style={{
-                          backgroundColor: interactive.addHalftoneColorRgb
-                            ? interactive.addHalftoneColorHex
-                            : '#1F2937',
-                        }}
-                      />
-                      <input
-                        ref={halftoneColorPickerRef}
-                        type="color"
-                        value={interactive.addHalftoneColorHex}
-                        onChange={(e) => {
-                          const hex = e.target.value;
-                          onPatchInteractive({
-                            addHalftoneColorHex: hex,
-                            addHalftoneColorRgb: hexToRgb(hex),
-                          });
-                        }}
-                        className="sr-only"
-                        aria-label="Target color for halftone"
-                      />
+                      {interactive.addHalftoneMode === 'color' ? (
+                        <>
+                          <button
+                            type="button"
+                            aria-label="Choose target halftone color"
+                            data-tooltip="Open custom color picker, or click directly on the Studio artwork"
+                            onClick={() => halftoneColorPickerRef.current?.click()}
+                            className="w-7 h-7 rounded-md border border-[var(--border-strong)] shrink-0 cursor-pointer"
+                            style={{
+                              backgroundColor: interactive.addHalftoneColorRgb
+                                ? interactive.addHalftoneColorHex
+                                : '#1F2937',
+                            }}
+                          />
+                          <input
+                            ref={halftoneColorPickerRef}
+                            type="color"
+                            value={interactive.addHalftoneColorHex}
+                            onChange={(e) => {
+                              const hex = e.target.value;
+                              onPatchInteractive({
+                                addHalftoneColorHex: hex,
+                                addHalftoneColorRgb: hexToRgb(hex),
+                              });
+                            }}
+                            className="sr-only"
+                            aria-label="Target color for halftone"
+                          />
+                        </>
+                      ) : (
+                        <span
+                          className="w-7 h-7 rounded-md border border-[var(--border-strong)] shrink-0"
+                          style={{
+                            backgroundColor:
+                              interactive.addHalftoneColorRgb && interactive.addHalftoneSeed
+                                ? interactive.addHalftoneColorHex
+                                : '#1F2937',
+                          }}
+                        />
+                      )}
                       <div className="min-w-0">
                         <div className="text-[11px] font-medium text-[var(--text-primary)] truncate">
-                          {interactive.addHalftoneColorRgb
-                            ? interactive.addHalftoneColorHex.toUpperCase()
-                            : 'Click artwork to pick'}
+                          {interactive.addHalftoneMode === 'area'
+                            ? interactive.addHalftoneColorRgb && interactive.addHalftoneSeed
+                              ? `${interactive.addHalftoneColorHex.toUpperCase()} · Area selected`
+                              : 'Click an enclosed area on artwork'
+                            : interactive.addHalftoneColorRgb
+                              ? interactive.addHalftoneColorHex.toUpperCase()
+                              : 'Click artwork to pick'}
                         </div>
                         <div className="text-[10px] text-[var(--text-muted)]">
-                          Eyedropper active on Studio
+                          {interactive.addHalftoneMode === 'area'
+                            ? 'Halftones only matching contiguous pixels inside boundary'
+                            : 'Eyedropper active on Studio'}
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  {halftonePalette.length > 0 && (
+                  {interactive.addHalftoneMode === 'color' && halftonePalette.length > 0 && (
                     <div>
                       <div className="text-[10px] text-[var(--text-muted)] mb-1">
                         Detected colors
@@ -2454,14 +2683,17 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 disabled={
-                  interactive.addHalftoneMode === 'color'
-                    ? !interactive.addHalftoneColorRgb
-                    : interactive.addHalftoneStrokes.length === 0
+                  interactive.addHalftoneMode === 'area'
+                    ? !interactive.addHalftoneColorRgb || !interactive.addHalftoneSeed
+                    : interactive.addHalftoneMode === 'color'
+                      ? !interactive.addHalftoneColorRgb
+                      : interactive.addHalftoneStrokes.length === 0
                 }
                 data-tooltip="Clear current uncommitted halftone selection"
                 onClick={() =>
                   onPatchInteractive({
                     addHalftoneColorRgb: null,
+                    addHalftoneSeed: null,
                     addHalftoneStrokes: [],
                   })
                 }
@@ -2472,14 +2704,22 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
               <button
                 type="button"
                 disabled={
-                  interactive.addHalftoneMode === 'color'
-                    ? !interactive.addHalftoneColorRgb
-                    : interactive.addHalftoneStrokes.length === 0
+                  interactive.addHalftoneMode === 'area'
+                    ? !interactive.addHalftoneColorRgb || !interactive.addHalftoneSeed
+                    : interactive.addHalftoneMode === 'color'
+                      ? !interactive.addHalftoneColorRgb
+                      : interactive.addHalftoneStrokes.length === 0
                 }
                 data-tooltip="Apply this halftone selection to the artwork"
                 onClick={() => {
-                  if (interactive.addHalftoneMode === 'color') {
-                    if (!interactive.addHalftoneColorRgb) return;
+                  if (
+                    interactive.addHalftoneMode === 'color' ||
+                    interactive.addHalftoneMode === 'area'
+                  ) {
+                    const isArea = interactive.addHalftoneMode === 'area';
+                    if (!interactive.addHalftoneColorRgb || (isArea && !interactive.addHalftoneSeed)) {
+                      return;
+                    }
                     onCommitManualHalftoneRule({
                       id: `mh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                       kind: 'color',
@@ -2488,8 +2728,9 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                       tolerance: interactive.addHalftoneTolerance,
                       coverage: interactive.addHalftoneCoverage,
                       edgeWidthPct: interactive.addHalftoneEdgeWidthPct,
+                      seed: isArea ? interactive.addHalftoneSeed ?? undefined : undefined,
                     });
-                    onPatchInteractive({ addHalftoneColorRgb: null });
+                    onPatchInteractive({ addHalftoneColorRgb: null, addHalftoneSeed: null });
                   } else {
                     if (interactive.addHalftoneStrokes.length === 0) return;
                     onCommitManualHalftoneRule({
@@ -2539,7 +2780,7 @@ export const PrepToolPopover: React.FC<PrepToolPopoverProps> = ({
                         )}
                         <span className="truncate text-[var(--text-primary)]">
                           {rule.kind === 'color'
-                            ? `${rule.hex.toUpperCase()} (±${rule.tolerance})`
+                            ? `${rule.seed ? 'Area ' : ''}${rule.hex.toUpperCase()} (±${rule.tolerance})`
                             : `Brush (${rule.strokes.length} strokes)`}
                           {' · '}
                           {rule.coverage === 'faded-edges'

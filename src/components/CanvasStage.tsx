@@ -770,7 +770,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         points: [pt],
         sizePx: prepInteractive.eraserSizePx,
         brushType:
-          prepInteractive.eraserBrushType === 'pick-color'
+          prepInteractive.eraserBrushType === 'pick-color' ||
+          prepInteractive.eraserBrushType === 'pick-area'
             ? 'circle'
             : prepInteractive.eraserBrushType,
       };

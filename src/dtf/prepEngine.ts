@@ -286,6 +286,53 @@ export function flattenImageToColor(
   return out;
 }
 
+/** Shared 4-connected BFS flood-fill starting from normalized seed within matching enclosed pixels */
+function floodFillContiguousMask(
+  w: number,
+  h: number,
+  seedNorm: { x: number; y: number },
+  matches: (idx: number) => boolean
+): Uint8Array {
+  const total = w * h;
+  const mask = new Uint8Array(total);
+  const sx = Math.max(0, Math.min(w - 1, Math.round(seedNorm.x * w)));
+  const sy = Math.max(0, Math.min(h - 1, Math.round(seedNorm.y * h)));
+  const startIdx = sy * w + sx;
+  if (!matches(startIdx)) return mask;
+
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+  visited[startIdx] = 1;
+  queue[tail++] = startIdx;
+
+  while (head < tail) {
+    const idx = queue[head++];
+    if (!matches(idx)) continue;
+    mask[idx] = 1;
+    const x = idx % w;
+    const y = (idx - x) / w;
+    if (x > 0 && !visited[idx - 1]) {
+      visited[idx - 1] = 1;
+      queue[tail++] = idx - 1;
+    }
+    if (x + 1 < w && !visited[idx + 1]) {
+      visited[idx + 1] = 1;
+      queue[tail++] = idx + 1;
+    }
+    if (y > 0 && !visited[idx - w]) {
+      visited[idx - w] = 1;
+      queue[tail++] = idx - w;
+    }
+    if (y + 1 < h && !visited[idx + w]) {
+      visited[idx + w] = 1;
+      queue[tail++] = idx + w;
+    }
+  }
+  return mask;
+}
+
 /** 3a. Background Remove — By Color (contiguous flood-fill or global) */
 export function removeBgByColor(
   src: HTMLCanvasElement,
@@ -305,42 +352,17 @@ export function removeBgByColor(
   const tolSq = tolDist * tolDist;
 
   if (contiguous && seedNorm) {
-    const sx = Math.max(0, Math.min(w - 1, Math.round(seedNorm.x * w)));
-    const sy = Math.max(0, Math.min(h - 1, Math.round(seedNorm.y * h)));
-    const startIdx = sy * w + sx;
-    const visited = new Uint8Array(w * h);
-    const queue = new Int32Array(w * h);
-    let head = 0;
-    let tail = 0;
-    visited[startIdx] = 1;
-    queue[tail++] = startIdx;
-
-    while (head < tail) {
-      const idx = queue[head++];
+    const areaMask = floodFillContiguousMask(w, h, seedNorm, (idx) => {
       const o = idx * 4;
+      if (d[o + 3] <= 10) return false;
       const dr = d[o] - tr;
       const dg = d[o + 1] - tg;
       const db = d[o + 2] - tb;
-      if (d[o + 3] < 10 || dr * dr + dg * dg + db * db <= tolSq) {
-        d[o + 3] = 0;
-        const x = idx % w;
-        const y = (idx - x) / w;
-        if (x > 0 && !visited[idx - 1]) {
-          visited[idx - 1] = 1;
-          queue[tail++] = idx - 1;
-        }
-        if (x + 1 < w && !visited[idx + 1]) {
-          visited[idx + 1] = 1;
-          queue[tail++] = idx + 1;
-        }
-        if (y > 0 && !visited[idx - w]) {
-          visited[idx - w] = 1;
-          queue[tail++] = idx - w;
-        }
-        if (y + 1 < h && !visited[idx + w]) {
-          visited[idx + w] = 1;
-          queue[tail++] = idx + w;
-        }
+      return dr * dr + dg * dg + db * db <= tolSq;
+    });
+    for (let i = 0; i < areaMask.length; i++) {
+      if (areaMask[i] === 1) {
+        d[i * 4 + 3] = 0;
       }
     }
   } else {
@@ -725,12 +747,13 @@ export function applyEraserStrokes(
   return out;
 }
 
-/** 4b. Color-Targeted Eraser (Delete Design | Delete Halftones | Delete Border/Distress across entire artwork for picked color) */
+/** 4b. Color-Targeted Eraser (Delete Design | Delete Halftones | Delete Border/Distress across entire artwork or enclosed area) */
 export function applyEraserByColor(
   src: HTMLCanvasElement,
   targetRgb: [number, number, number],
   tolerance: number,
-  mode: 'design' | 'halftones' | 'border'
+  mode: 'design' | 'halftones' | 'border',
+  seedNorm?: { x: number; y: number }
 ): HTMLCanvasElement {
   const out = cloneCanvas(src);
   const w = out.width;
@@ -741,12 +764,21 @@ export function applyEraserByColor(
   const totalPixels = w * h;
   const [tr, tg, tb] = targetRgb;
 
-  const colorMask = new Uint8Array(totalPixels);
-  for (let i = 0; i < totalPixels; i++) {
-    const o = i * 4;
-    if (d[o + 3] <= 10) continue;
-    if (Math.hypot(d[o] - tr, d[o + 1] - tg, d[o + 2] - tb) <= tolerance) {
-      colorMask[i] = 1;
+  let colorMask: Uint8Array;
+  if (seedNorm) {
+    colorMask = floodFillContiguousMask(w, h, seedNorm, (idx) => {
+      const o = idx * 4;
+      if (d[o + 3] <= 10) return false;
+      return Math.hypot(d[o] - tr, d[o + 1] - tg, d[o + 2] - tb) <= tolerance;
+    });
+  } else {
+    colorMask = new Uint8Array(totalPixels);
+    for (let i = 0; i < totalPixels; i++) {
+      const o = i * 4;
+      if (d[o + 3] <= 10) continue;
+      if (Math.hypot(d[o] - tr, d[o + 1] - tg, d[o + 2] - tb) <= tolerance) {
+        colorMask[i] = 1;
+      }
     }
   }
 
@@ -772,7 +804,11 @@ export function applyEraserByColor(
       d,
       w,
       h,
-      (nIdx) => colorMask[nIdx] === 1 || Math.hypot(d[nIdx * 4] - tr, d[nIdx * 4 + 1] - tg, d[nIdx * 4 + 2] - tb) <= tolerance,
+      seedNorm
+        ? (nIdx) => colorMask[nIdx] === 1
+        : (nIdx) =>
+            colorMask[nIdx] === 1 ||
+            Math.hypot(d[nIdx * 4] - tr, d[nIdx * 4 + 1] - tg, d[nIdx * 4 + 2] - tb) <= tolerance,
       () => true
     );
     ctx.putImageData(img, 0, 0);

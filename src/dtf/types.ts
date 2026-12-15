@@ -121,6 +121,8 @@ export interface NoHalftoneColorRule {
   hex: string;
   /** Euclidean RGB color match tolerance (5..110) */
   tolerance: number;
+  /** Optional normalized seed point (0..1) restricting match to one enclosed contiguous area */
+  seed?: { x: number; y: number };
 }
 
 export interface RecolorBrushStroke {
@@ -142,6 +144,8 @@ export interface ManualHalftoneColorRule {
   coverage: ManualHalftoneCoverage;
   /** Edge fade depth in % of min(w, h) when coverage === 'faded-edges' (1..40) */
   edgeWidthPct: number;
+  /** Optional normalized seed point (0..1) restricting halftone to one enclosed contiguous area */
+  seed?: { x: number; y: number };
 }
 
 export interface ManualHalftoneBrushRule {
