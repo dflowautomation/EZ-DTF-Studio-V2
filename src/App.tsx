@@ -2580,11 +2580,37 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
         )}
       </div>
 
+      {/* Studio Footer Bar with Legal Links */}
+      <footer className="h-7 px-3 sm:px-4 border-t border-[var(--border-subtle)] bg-[var(--bg-subbar)] flex items-center justify-between gap-3 text-[11px] text-[var(--text-muted)] shrink-0">
+        <span className="truncate">&copy; {new Date().getFullYear()} EZ DTF Studio</span>
+        <nav aria-label="Legal links" className="inline-flex items-center gap-3 shrink-0">
+          <a
+            href="/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-[var(--text-primary)] hover:underline transition-colors"
+          >
+            Privacy Policy
+          </a>
+          <span aria-hidden="true" className="text-[var(--border-strong)]">
+            &middot;
+          </span>
+          <a
+            href="/terms"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-[var(--text-primary)] hover:underline transition-colors"
+          >
+            Terms of Service
+          </a>
+        </nav>
+      </footer>
+
       {/* Non-blocking Export Confirmation Toast */}
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-4 left-3 right-3 sm:left-5 sm:right-auto sm:bottom-5 z-50 px-4 py-2.5 rounded-lg bg-[var(--bg-toast)] border border-[#3B82F6]/60 text-xs text-[var(--text-primary)] shadow-lg"
+          className="fixed bottom-9 left-3 right-3 sm:left-5 sm:right-auto sm:bottom-10 z-50 px-4 py-2.5 rounded-lg bg-[var(--bg-toast)] border border-[#3B82F6]/60 text-xs text-[var(--text-primary)] shadow-lg"
         >
           {toastMessage}
         </div>
