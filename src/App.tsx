@@ -114,6 +114,7 @@ interface DesignSnapshot {
   sourceUrl: string;
   kind: DesignKind;
   preserveExactCanvas?: boolean;
+  preserveOpaqueBackground?: boolean;
   vectorSvg?: string;
   noHalftoneStrokes?: EraserStroke[];
   noHalftoneColors?: NoHalftoneColorRule[];
@@ -386,6 +387,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
     () => createInitialPrepInteractiveState()
   );
   const [rawSourceCanvas, setRawSourceCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [croppedSourceCanvas, setCroppedSourceCanvas] = useState<HTMLCanvasElement | null>(null);
   const [exactSourceCanvas, setExactSourceCanvas] = useState<HTMLCanvasElement | null>(null);
   const [initialSourceCanvas, setInitialSourceCanvas] = useState<HTMLCanvasElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -815,23 +817,30 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
     });
   }, []);
 
-  // Load exact raw canvas for active design so left-panel prep tools always have crisp pixel data
+  // Load exact & cropped variation-agnostic canvases for active design so left-panel prep tools always edit the true source artwork
   useEffect(() => {
     let cancelled = false;
     if (!activeDesign) {
       setRawSourceCanvas(null);
+      setCroppedSourceCanvas(null);
       setExactSourceCanvas(null);
       return;
     }
-    loadExactCanvas(activeDesign.sourceUrl)
-      .then((c) => {
+    const exactFlag = Boolean(activeDesign.preserveExactCanvas);
+    Promise.all([
+      loadExactCanvas(activeDesign.sourceUrl),
+      loadCroppedSource(activeDesign.sourceUrl, exactFlag),
+    ])
+      .then(([exact, cropped]) => {
         if (cancelled) return;
-        setRawSourceCanvas(c);
-        setExactSourceCanvas(activeDesign.preserveExactCanvas ? c : null);
+        setRawSourceCanvas(exact);
+        setCroppedSourceCanvas(cropped.canvas);
+        setExactSourceCanvas(exactFlag ? exact : null);
       })
       .catch(() => {
         if (!cancelled) {
           setRawSourceCanvas(null);
+          setCroppedSourceCanvas(null);
           setExactSourceCanvas(null);
         }
       });
@@ -1277,8 +1286,8 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
   const prepBaseCanvas = useMemo(() => {
     if (!activeDesign) return null;
     if (activeDesign.preserveExactCanvas && exactSourceCanvas) return exactSourceCanvas;
-    return activeResult?.compositeCanvas ?? rawSourceCanvas;
-  }, [activeDesign, exactSourceCanvas, activeResult?.compositeCanvas, rawSourceCanvas]);
+    return croppedSourceCanvas ?? rawSourceCanvas;
+  }, [activeDesign, exactSourceCanvas, croppedSourceCanvas, rawSourceCanvas]);
 
   const handlePatchPrepInteractive = useCallback((patch: Partial<PrepInteractiveState>) => {
     setPrepInteractive((prev) => ({ ...prev, ...patch }));
@@ -1310,6 +1319,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
         targetDesignId?: string;
         forceFullColor?: boolean;
         clearNoHalftone?: boolean;
+        preserveOpaqueBackground?: boolean;
       }
     ) => {
       const targetId = extra?.targetDesignId ?? activeDesign?.id;
@@ -1327,6 +1337,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
           sourceUrl: targetDesign.sourceUrl,
           kind: targetDesign.kind,
           preserveExactCanvas: targetDesign.preserveExactCanvas,
+          preserveOpaqueBackground: targetDesign.preserveOpaqueBackground,
           vectorSvg: targetDesign.vectorSvg,
           noHalftoneStrokes: targetDesign.noHalftoneStrokes,
           noHalftoneColors: targetDesign.noHalftoneColors,
@@ -1367,6 +1378,10 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
                 sourceUrl: nextUrl,
                 kind: extra?.forceFullColor ? 'full-color' : d.kind,
                 preserveExactCanvas: true,
+                preserveOpaqueBackground:
+                  extra?.preserveOpaqueBackground !== undefined
+                    ? extra.preserveOpaqueBackground
+                    : d.preserveOpaqueBackground,
                 vectorSvg: extra?.vectorSvg,
                 noHalftoneStrokes: extra?.clearNoHalftone ? undefined : d.noHalftoneStrokes,
                 noHalftoneColors: extra?.clearNoHalftone ? undefined : d.noHalftoneColors,
@@ -1395,6 +1410,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
         sourceUrl: activeDesign.sourceUrl,
         kind: activeDesign.kind,
         preserveExactCanvas: activeDesign.preserveExactCanvas,
+        preserveOpaqueBackground: activeDesign.preserveOpaqueBackground,
         vectorSvg: activeDesign.vectorSvg,
         noHalftoneStrokes: activeDesign.noHalftoneStrokes,
         noHalftoneColors: activeDesign.noHalftoneColors,
@@ -1430,6 +1446,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
         sourceUrl: activeDesign.sourceUrl,
         kind: activeDesign.kind,
         preserveExactCanvas: activeDesign.preserveExactCanvas,
+        preserveOpaqueBackground: activeDesign.preserveOpaqueBackground,
         vectorSvg: activeDesign.vectorSvg,
         noHalftoneStrokes: activeDesign.noHalftoneStrokes,
         noHalftoneColors: activeDesign.noHalftoneColors,
@@ -1469,6 +1486,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
       sourceUrl: activeDesign.sourceUrl,
       kind: activeDesign.kind,
       preserveExactCanvas: activeDesign.preserveExactCanvas,
+      preserveOpaqueBackground: activeDesign.preserveOpaqueBackground,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
       noHalftoneColors: activeDesign.noHalftoneColors,
@@ -1502,6 +1520,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
         sourceUrl: activeDesign.sourceUrl,
         kind: activeDesign.kind,
         preserveExactCanvas: activeDesign.preserveExactCanvas,
+        preserveOpaqueBackground: activeDesign.preserveOpaqueBackground,
         vectorSvg: activeDesign.vectorSvg,
         noHalftoneStrokes: activeDesign.noHalftoneStrokes,
         noHalftoneColors: activeDesign.noHalftoneColors,
@@ -1541,6 +1560,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
         sourceUrl: activeDesign.sourceUrl,
         kind: activeDesign.kind,
         preserveExactCanvas: activeDesign.preserveExactCanvas,
+        preserveOpaqueBackground: activeDesign.preserveOpaqueBackground,
         vectorSvg: activeDesign.vectorSvg,
         noHalftoneStrokes: activeDesign.noHalftoneStrokes,
         noHalftoneColors: activeDesign.noHalftoneColors,
@@ -1575,6 +1595,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
       sourceUrl: activeDesign.sourceUrl,
       kind: activeDesign.kind,
       preserveExactCanvas: activeDesign.preserveExactCanvas,
+      preserveOpaqueBackground: activeDesign.preserveOpaqueBackground,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
       noHalftoneColors: activeDesign.noHalftoneColors,
@@ -1607,6 +1628,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
       sourceUrl: activeDesign.sourceUrl,
       kind: activeDesign.kind,
       preserveExactCanvas: activeDesign.preserveExactCanvas,
+      preserveOpaqueBackground: activeDesign.preserveOpaqueBackground,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
       noHalftoneColors: activeDesign.noHalftoneColors,
@@ -1630,6 +1652,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
             sourceUrl: prevSnap.sourceUrl,
             kind: prevSnap.kind,
             preserveExactCanvas: prevSnap.preserveExactCanvas,
+            preserveOpaqueBackground: prevSnap.preserveOpaqueBackground,
             vectorSvg: prevSnap.vectorSvg,
             noHalftoneStrokes: prevSnap.noHalftoneStrokes,
             noHalftoneColors: prevSnap.noHalftoneColors,
@@ -1648,6 +1671,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
       sourceUrl: activeDesign.sourceUrl,
       kind: activeDesign.kind,
       preserveExactCanvas: activeDesign.preserveExactCanvas,
+      preserveOpaqueBackground: activeDesign.preserveOpaqueBackground,
       vectorSvg: activeDesign.vectorSvg,
       noHalftoneStrokes: activeDesign.noHalftoneStrokes,
       noHalftoneColors: activeDesign.noHalftoneColors,
@@ -1671,6 +1695,7 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
             sourceUrl: nextSnap.sourceUrl,
             kind: nextSnap.kind,
             preserveExactCanvas: nextSnap.preserveExactCanvas,
+            preserveOpaqueBackground: nextSnap.preserveOpaqueBackground,
             vectorSvg: nextSnap.vectorSvg,
             noHalftoneStrokes: nextSnap.noHalftoneStrokes,
             noHalftoneColors: nextSnap.noHalftoneColors,
@@ -1749,19 +1774,16 @@ function StudioWorkspace({ user, theme, onChangeTheme, onSignOut }: StudioWorksp
   const handleFlattenToColor = useCallback(
     (hexColor: string | null) => {
       if (!activeDesign || !prepBaseCanvas) return;
-      if (!activeDesign.preserveExactCanvas && !activeResult) {
-        showToast('Please wait for artwork separation to finish first');
-        return;
-      }
       const flattened = hexColor
         ? flattenImageToColor(prepBaseCanvas, hexColor)
         : cloneCanvas(prepBaseCanvas);
       handleCommitPrepCanvas(
         flattened,
-        hexColor ? `Flattened artwork onto ${hexColor}` : 'Kept transparent background'
+        hexColor ? `Flattened artwork onto ${hexColor}` : 'Kept transparent background',
+        { preserveOpaqueBackground: Boolean(hexColor) }
       );
     },
-    [activeDesign, activeResult, prepBaseCanvas, handleCommitPrepCanvas, showToast]
+    [activeDesign, prepBaseCanvas, handleCommitPrepCanvas]
   );
 
   const handleChangeCanvasBg = useCallback(

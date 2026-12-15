@@ -1189,7 +1189,7 @@ export async function renderDtfTransfer(params: {
   const octx = origCanvas.getContext('2d', { willReadFrequently: true })!;
   octx.imageSmoothingEnabled = true;
   octx.imageSmoothingQuality = 'high';
-  if (rimPadPx > 0 && !hasSrcAlpha && !design.preserveExactCanvas) {
+  if (rimPadPx > 0 && !hasSrcAlpha && !design.preserveOpaqueBackground) {
     octx.fillStyle = '#ffffff';
     octx.fillRect(0, 0, w, h);
   }
@@ -1245,7 +1245,7 @@ export async function renderDtfTransfer(params: {
     // dark halftone ventilation, and adapts across 3 dark-shirt ink modes.
     // ------------------------------------------------------------------
     const exteriorWhite =
-      !hasSrcAlpha && !design.preserveExactCanvas
+      !hasSrcAlpha && !design.preserveOpaqueBackground
         ? computeExteriorBackgroundMask(src, w, h, 234)
         : null;
     const fgMask = new Uint8Array(totalPixels);

@@ -211,6 +211,8 @@ export interface DesignAsset {
   isCustomUpload?: boolean;
   /** Preserves exact alpha transparency & canvas bounds after left-panel prep edits */
   preserveExactCanvas?: boolean;
+  /** Preserves opaque outer background (e.g. after Flatten onto color) instead of auto-knocking out white */
+  preserveOpaqueBackground?: boolean;
   /** Optional SVG output produced by AI Vector for direct .svg download */
   vectorSvg?: string;
   /** Brush regions where halftones should be suppressed and rendered as solid ink */

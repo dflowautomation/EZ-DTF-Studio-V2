@@ -34,6 +34,7 @@ export interface PersistedDesignAsset {
   notes: string;
   isCustomUpload?: boolean;
   preserveExactCanvas?: boolean;
+  preserveOpaqueBackground?: boolean;
   vectorSvg?: string;
   noHalftoneStrokes?: EraserStroke[];
   noHalftoneColors?: NoHalftoneColorRule[];
@@ -150,6 +151,7 @@ export async function saveStudioSession(
         notes: d.notes,
         isCustomUpload: d.isCustomUpload,
         preserveExactCanvas: d.preserveExactCanvas,
+        preserveOpaqueBackground: d.preserveOpaqueBackground,
         vectorSvg: d.vectorSvg,
         noHalftoneStrokes: d.noHalftoneStrokes,
         noHalftoneColors: d.noHalftoneColors,
@@ -311,6 +313,7 @@ export function rehydratePersistedDesigns(persisted: PersistedDesignAsset[]): {
       notes: item.notes,
       isCustomUpload: item.isCustomUpload,
       preserveExactCanvas: item.preserveExactCanvas,
+      preserveOpaqueBackground: item.preserveOpaqueBackground,
       vectorSvg: item.vectorSvg,
       noHalftoneStrokes: item.noHalftoneStrokes,
       noHalftoneColors: item.noHalftoneColors,
